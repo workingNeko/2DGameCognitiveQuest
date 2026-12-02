@@ -79,7 +79,7 @@ class LeaderboardScreen:
         self.CLICK_HOLD_TIME = click_hold_time
         self.current_gesture = current_gesture
 
-    def _fetch_leaderboard_worker(self):
+    def _fetch_leaderboard_worker(self, force_refresh=False):
         if not self._refresh_lock.acquire(blocking=False):
             return
         self.is_loading = True
@@ -87,9 +87,9 @@ class LeaderboardScreen:
         self.status_timer = time.time() + 10.0
         try:
             # Fetch shared API tables ONCE (3 GETs instead of 6 GETs)
-            students = db.get_students()
-            grades = db.get_grades()
-            results = db.get_game_results()
+            students = db.get_students(force_refresh=force_refresh)
+            grades = db.get_grades(force_refresh=force_refresh)
+            results = db.get_game_results(force_refresh=force_refresh)
             lb_data = db.get_leaderboard_data(students_api=students, api_grades=grades, api_results=results)
             top_student = db.get_highest_grade_student(students=students or [], grades=grades, game_results=results)
             self.leaderboard_data = lb_data
@@ -108,43 +108,47 @@ class LeaderboardScreen:
             self.is_loading = False
             self._refresh_lock.release()
 
-    def refresh_data(self, async_load=True):
+    def refresh_data(self, async_load=True, force_refresh=False):
         """Fetch and filter leaderboard and highest recent grade data from live database."""
         if async_load:
             if not self._refresh_lock.locked():
-                threading.Thread(target=self._fetch_leaderboard_worker, daemon=True).start()
+                threading.Thread(target=self._fetch_leaderboard_worker, args=(force_refresh,), daemon=True).start()
         else:
-            self._fetch_leaderboard_worker()
+            self._fetch_leaderboard_worker(force_refresh=force_refresh)
 
     def apply_filter(self):
         """Filter and sort leaderboard based on selected tab."""
         target_q = self.tabs[self.active_tab]["quarter"]
-        
+        snapshot = list(self.leaderboard_data)
+
         if target_q is None:
             # Overall: already sorted by total_score -> quarters_completed -> average_percentage
-            self.filtered_data = list(self.leaderboard_data)
-            for idx, entry in enumerate(self.filtered_data):
-                entry["display_rank"] = idx + 1
-                entry["display_score"] = entry.get("total_score", 0)
-                entry["display_acc"] = entry.get("average_percentage", 0.0)
+            new_filtered = []
+            for idx, entry in enumerate(snapshot):
+                clone = dict(entry)
+                clone["display_rank"] = idx + 1
+                clone["display_score"] = clone.get("total_score", 0)
+                clone["display_acc"] = clone.get("average_percentage", 0.0)
+                new_filtered.append(clone)
+            self.filtered_data = new_filtered
         else:
             # Filter and sort by specific Term (or Remedial)
             q_list = []
-            for entry in self.leaderboard_data:
+            for entry in snapshot:
                 qd = entry.get("quarters", {}).get(target_q)
-                score = qd.get("score", 0) if qd else 0
-                pct = qd.get("percentage", 0.0) if qd else 0.0
-                completed = qd.get("completed", False) if qd else False
+                score = qd.get("score", 0) if isinstance(qd, dict) else 0
+                pct = qd.get("percentage", 0.0) if isinstance(qd, dict) else 0.0
+                completed = bool(qd.get("completed", False)) if isinstance(qd, dict) else bool(qd)
 
                 summs = entry.get("summatives", {})
                 if target_q in (1, 2, 3):
-                    t_summs = [summs.get(f"t{target_q}_s{s}") for s in range(1, 5) if summs.get(f"t{target_q}_s{s}")]
+                    t_summs = [summs.get(f"t{target_q}_s{s}") for s in range(1, 5) if isinstance(summs.get(f"t{target_q}_s{s}"), dict)]
                     if t_summs:
-                        s_score = sum(s.get("score", 0) for s in t_summs if isinstance(s, dict))
-                        s_pct = sum(s.get("percentage", 0.0) for s in t_summs if isinstance(s, dict)) / len(t_summs)
+                        s_score = sum(s.get("score", 0) for s in t_summs)
+                        s_pct = sum(s.get("percentage", 0.0) for s in t_summs) / len(t_summs)
                         score = max(score, s_score)
-                        pct = max(pct, s_pct)
-                        completed = completed or any((s.get("completed", False) if isinstance(s, dict) else bool(s)) for s in t_summs)
+                        pct = s_pct
+                        completed = completed or any(bool(s.get("completed", False)) for s in t_summs)
                 elif target_q == 4:
                     rem_info = summs.get("remedial")
                     if rem_info:
@@ -186,17 +190,19 @@ class LeaderboardScreen:
         if self.refresh_btn_rect.collidepoint(pos):
             if hasattr(self.main_menu, 'audio_manager') and self.main_menu.audio_manager:
                 self.main_menu.audio_manager.play_sfx("click")
-            self.refresh_data()
+            self.refresh_data(force_refresh=True)
             return
 
-        # 3. Tab buttons
-        tab_start_x = (self.width - (len(self.tabs) * 190 + (len(self.tabs) - 1) * 10)) // 2
-        tab_y = 142
-        tab_w = 190
+        # 3. Tab buttons (responsive width for 800x600 through 1280x720+)
+        n_tabs = max(1, len(self.tabs))
+        tab_gap = 10
+        tab_w = min(190, max(110, (self.width - 60 - (n_tabs - 1) * tab_gap) // n_tabs))
+        tab_start_x = (self.width - (n_tabs * tab_w + (n_tabs - 1) * tab_gap)) // 2
+        tab_y = 140
         tab_h = 36
         
         for i, tab in enumerate(self.tabs):
-            t_rect = pygame.Rect(tab_start_x + i * (tab_w + 10), tab_y, tab_w, tab_h)
+            t_rect = pygame.Rect(tab_start_x + i * (tab_w + tab_gap), tab_y, tab_w, tab_h)
             if t_rect.collidepoint(pos):
                 if self.active_tab != i:
                     if hasattr(self.main_menu, 'audio_manager') and self.main_menu.audio_manager:
@@ -231,7 +237,7 @@ class LeaderboardScreen:
                 max_scroll = max(0, len(self.filtered_data) - self.max_visible_rows)
                 self.scroll_offset = min(max_scroll, self.scroll_offset + 1)
             elif event.key == pygame.K_r:
-                self.refresh_data()
+                self.refresh_data(force_refresh=True)
         elif event.type == pygame.MOUSEWHEEL:
             max_scroll = max(0, len(self.filtered_data) - self.max_visible_rows)
             if event.y > 0:
@@ -371,15 +377,17 @@ class LeaderboardScreen:
             no_rec_surf = self.row_meta_font.render("Awaiting evaluation and recent grades from live database...", True, (148, 163, 184))
             self.screen.blit(no_rec_surf, no_rec_surf.get_rect(center=(spotlight_x + spotlight_w // 2, spotlight_y + spotlight_h // 2)))
 
-        # 5. Tab Bar
-        tab_start_x = (self.width - (len(self.tabs) * 190 + (len(self.tabs) - 1) * 10)) // 2
+        # 5. Tab Bar (responsive width matching trigger_click)
+        n_tabs = max(1, len(self.tabs))
+        tab_gap = 10
+        tab_w = min(190, max(110, (self.width - 60 - (n_tabs - 1) * tab_gap) // n_tabs))
+        tab_start_x = (self.width - (n_tabs * tab_w + (n_tabs - 1) * tab_gap)) // 2
         tab_y = 140
-        tab_w = 190
         tab_h = 36
 
         for i, tab in enumerate(self.tabs):
             is_active = (self.active_tab == i)
-            t_rect = pygame.Rect(tab_start_x + i * (tab_w + 10), tab_y, tab_w, tab_h)
+            t_rect = pygame.Rect(tab_start_x + i * (tab_w + tab_gap), tab_y, tab_w, tab_h)
             is_hov = t_rect.collidepoint(self.cursor_pos)
 
             if is_active:
@@ -412,13 +420,13 @@ class LeaderboardScreen:
         self.screen.blit(self._table_card_surf, (table_x, table_y))
         pygame.draw.rect(self.screen, (51, 65, 85), (table_x, table_y, table_w, table_h), 2, border_radius=14)
 
-        # Table Column Positions
-        col_rank_x = table_x + 24
-        col_name_x = table_x + 90
-        col_grade_x = table_x + 360
-        col_prog_x = table_x + 540
-        col_acc_x = table_x + 750
-        col_score_x = table_x + table_w - 140
+        # Table Column Positions (proportional so 800x600 never overlaps)
+        col_rank_x = table_x + 20
+        col_name_x = table_x + int(table_w * 0.085)
+        col_grade_x = table_x + int(table_w * 0.34)
+        col_prog_x = table_x + int(table_w * 0.51)
+        col_acc_x = table_x + int(table_w * 0.70)
+        col_score_x = table_x + table_w - 135
 
         # Table Header Bar
         hdr_rect = pygame.Rect(table_x + 4, table_y + 4, table_w - 8, 38)
@@ -571,7 +579,10 @@ class LeaderboardScreen:
                     r_info = summs.get("remedial") if isinstance(summs, dict) else None
                     done = bool(r_info.get("completed", False)) if isinstance(r_info, dict) else bool(r_info)
                     qd = entry.get("quarters", {}).get(4)
-                    done = done or (qd and ((isinstance(qd, dict) and (qd.get("completed", False) or qd.get("score", 0) > 0)) or bool(qd)))
+                    done = done or bool(
+                        (isinstance(qd, dict) and (qd.get("completed", False) or qd.get("score", 0) > 0))
+                        or (isinstance(qd, bool) and qd)
+                    )
                     if done:
                         pygame.draw.rect(self.screen, (22, 101, 52), q_box, border_radius=6)
                         pygame.draw.rect(self.screen, (74, 222, 128), q_box, 1, border_radius=6)

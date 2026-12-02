@@ -148,7 +148,8 @@ class DevCheatManager:
                     h = getattr(screen_obj, 'height', 720)
                     screen_obj.celebration_particles.spawn_burst(w // 2, h // 2, count=25)
 
-                self.show_toast(main_menu, f"⚡ DEV CHEAT: Correct Answer #{c_idx + 1} Submitted!", sfx="correct")
+                ans_label = f"#{c_idx + 1}" if isinstance(c_idx, int) else f"'{c_idx}'"
+                self.show_toast(main_menu, f"⚡ DEV CHEAT: Correct Answer {ans_label} Submitted!", sfx="correct")
                 return True
 
         self.show_toast(main_menu, "⚡ DEV CHEAT: No active question quiz dialog open", sfx="snap")
@@ -172,6 +173,7 @@ class DevCheatManager:
             # Unlock all cards in the summative assessment modal
             if hasattr(st_sel, 'summative_modal_cards'):
                 for c in st_sel.summative_modal_cards:
+                    c["unlocked"] = True
                     c["locked"] = False
 
         self.show_toast(main_menu, "⚡ DEV CHEAT: All Stages & Assessments Unlocked!", sfx="success")
@@ -199,9 +201,20 @@ class DevCheatManager:
                 screen_obj.player_y = p.rect.centery - 16
 
             if hasattr(screen_obj, 'lol_camera') and screen_obj.lol_camera:
-                map_w = getattr(screen_obj, 'MAP_WIDTH', 50)
-                map_h = getattr(screen_obj, 'MAP_HEIGHT', 50)
-                screen_obj.lol_camera.snap_to(screen_obj.player_x, screen_obj.player_y, 32, map_w, map_h)
+                tile_sz = getattr(screen_obj, 'TILE_SIZE', 32)
+                raw_w = getattr(screen_obj, 'MAP_WIDTH', None)
+                raw_h = getattr(screen_obj, 'MAP_HEIGHT', None)
+                if raw_w is None:
+                    gm = getattr(screen_obj, 'game_map', None)
+                    raw_w = (max((len(r) for r in gm), default=50) * tile_sz) if gm else 50 * tile_sz
+                elif raw_w < 200:
+                    raw_w = raw_w * tile_sz
+                if raw_h is None:
+                    gm = getattr(screen_obj, 'game_map', None)
+                    raw_h = (len(gm) * tile_sz) if gm else 30 * tile_sz
+                elif raw_h < 200:
+                    raw_h = raw_h * tile_sz
+                screen_obj.lol_camera.snap_to(screen_obj.player_x, screen_obj.player_y, tile_sz, raw_w, raw_h)
             self.show_toast(main_menu, "⚡ DEV CHEAT: Teleported to Exit Portal!", sfx="snap")
             return True
 
@@ -235,11 +248,15 @@ class DevCheatManager:
             return False
 
         # Bypass single-letter cheats when student is actively typing in a search bar or identification quiz
+        _q3 = getattr(main_menu, 'quarter3', None)
+        _q3_typing = False
+        if getattr(main_menu, 'current_screen', '') == "quarter3" and _q3 is not None and getattr(_q3, "quiz_state", 0) == 1:
+            qs = getattr(_q3, "quiz_questions", None) or []
+            qidx = getattr(_q3, "current_question_index", 0)
+            if 0 <= qidx < len(qs) and isinstance(qs[qidx], dict) and qs[qidx].get("q_type") == "identification":
+                _q3_typing = True
         _typing_active = (
-            (getattr(main_menu, 'current_screen', '') == "quarter3"
-             and getattr(main_menu, 'quarter3', None) is not None
-             and getattr(main_menu.quarter3, "quiz_state", 0) == 1
-             and getattr(main_menu.quarter3, "q_type", "") == "identification")
+            _q3_typing
             or (getattr(main_menu, 'current_screen', '') == "student_select"
                 and getattr(main_menu, 'student_select', None) is not None
                 and getattr(main_menu.student_select, "search_active", False))

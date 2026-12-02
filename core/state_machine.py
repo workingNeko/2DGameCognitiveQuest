@@ -346,35 +346,44 @@ class UIStateMachine:
     def allows_movement(self):
         """
         Strict movement gate: Character movement (keys, click-to-move, gesture steering)
-        is ONLY enabled during State.Exploration.
+        is ONLY enabled during State.Exploration (and respects custom registered BaseState handlers).
         """
+        if self.current_handler is not None:
+            return bool(getattr(self.current_handler, "allows_movement", self.is_exploration()))
         return self.is_exploration()
 
     def allows_menus(self):
         """
         Strict menu gate: In-game menus (Pause Menu, Controls Guide, Guide Modals)
-        can ONLY be opened during State.Exploration.
-        Prevents menu bleeding over active cognitive puzzles or dialogues.
+        can ONLY be opened during State.Exploration (and respects custom registered BaseState handlers).
         """
+        if self.current_handler is not None:
+            return bool(getattr(self.current_handler, "allows_menus", self.is_exploration()))
         return self.is_exploration()
 
     def allows_camera_pan(self):
         """
         Strict camera gate: LoL camera panning and recentering is ONLY enabled
-        during State.Exploration.
+        during State.Exploration (and respects custom registered BaseState handlers).
         """
+        if self.current_handler is not None:
+            return bool(getattr(self.current_handler, "allows_camera_pan", self.is_exploration()))
         return self.is_exploration()
 
     def is_world_paused(self):
         """
         True when world logic/timers should pause (e.g. during cognitive puzzles).
         """
+        if self.current_handler is not None:
+            return bool(getattr(self.current_handler, "pauses_world", self.is_cognitive_puzzle()))
         return self.is_cognitive_puzzle()
 
     def should_dim_world(self):
         """
         True when the game world backdrop should be dimmed to highlight an overlay.
         """
+        if self.current_handler is not None:
+            return bool(getattr(self.current_handler, "dims_world", self.is_cognitive_puzzle()))
         return self.is_cognitive_puzzle()
 
     # ============================================================
@@ -393,6 +402,11 @@ class UIStateMachine:
         if dim_surf is None:
             dim_surf = pygame.Surface((w, h), pygame.SRCALPHA)
             dim_surf.fill((*color, alpha))
+            if pygame.display.get_surface() is not None:
+                try:
+                    dim_surf = dim_surf.convert_alpha()
+                except Exception:
+                    pass
             self._dim_surface_cache[key] = dim_surf
 
         screen.blit(dim_surf, (0, 0))

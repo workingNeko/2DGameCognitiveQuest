@@ -55,6 +55,13 @@ class MapLoader:
 
         if map_path is None:
             print(f"[FAIL] Map not found: {map_filename}")
+            self.game_map = []
+            self.rows = 0
+            self.cols = 0
+            self.npc_positions = {}
+            self.player_start = None
+            self.current_map_path = None
+            self.current_map_name = None
             return False
 
         try:
@@ -63,11 +70,18 @@ class MapLoader:
 
             if not lines:
                 print(f"[FAIL] Map file is empty: {map_path}")
+                self.game_map = []
+                self.rows = 0
+                self.cols = 0
+                self.npc_positions = {}
+                self.player_start = None
+                self.current_map_path = None
+                self.current_map_name = None
                 return False
 
-            self.game_map = lines
             self.rows = len(lines)
             self.cols = max(len(row) for row in lines)
+            self.game_map = [row.ljust(self.cols) for row in lines]
             self.current_map_path = map_path
             self.current_map_name = os.path.basename(map_path)
 
@@ -81,6 +95,13 @@ class MapLoader:
 
         except Exception as e:
             print(f"[FAIL] Error loading map {map_filename}: {e}")
+            self.game_map = []
+            self.rows = 0
+            self.cols = 0
+            self.npc_positions = {}
+            self.player_start = None
+            self.current_map_path = None
+            self.current_map_name = None
             return False
 
     def _parse_map_data(self):
@@ -88,16 +109,15 @@ class MapLoader:
         self.npc_positions = {}
         self.player_start = None
 
-        # NPC markers to look for - 'O' for Oldman/Omen, 'S' for Skeleton, 'K' for Knight.
+        # NPC markers to look for - 'O' for Oldman/Omen, 'S' for Skeleton (non-Q4), 'K' for Knight.
         # 'B' for Bromen is strictly restricted to Quarter 4 maps and the Stage Select hub ('map.txt').
-        # In Quarter 1 and Quarter 3, 'B' represents river bridge / causeway tiles and must not be treated as Bromen.
-        is_q4_or_hub = False
+        # In Quarter 4 maps, 'S' represents Water Temple statue prop tiles and must NOT be treated as Skeleton NPC.
         norm_path = (getattr(self, 'current_map_path', None) or "").lower().replace("\\", "/")
         norm_name = (self.current_map_name or "").lower()
-        if norm_name == "map.txt" or "quarter4maps" in norm_path or any(norm_name.startswith(p) for p in ["map10", "map11", "map12"]):
-            is_q4_or_hub = True
+        is_q4 = ("quarter4maps" in norm_path or any(norm_name.startswith(p) for p in ["map10", "map11", "map12"]))
+        is_q4_or_hub = (norm_name == "map.txt" or is_q4)
 
-        npc_markers = ['O', 'S', 'K']
+        npc_markers = ['O', 'K'] if is_q4 else ['O', 'S', 'K']
         if is_q4_or_hub:
             npc_markers.append('B')
 
@@ -146,19 +166,20 @@ class MapLoader:
     def replace_npc_markers_with_walkable_tiles(self):
         """Replace NPC markers, portal letters, and player start 'P' with walkable tiles for rendering"""
         modified_map = []
+        is_hub_map = (self.current_map_name or "").lower() == "map.txt"
         for y, row in enumerate(self.game_map):
             row_list = list(row)
             for x, char in enumerate(row_list):
                 if char in ['P', 'N', 'l', 'r', 'u', 'd'] or char in self.npc_positions:
                     # Replace with proper walkable corridor or grass tile
                     if char == 'P':
-                        row_list[x] = '#' if self.current_map_name == "map.txt" else 'G'
+                        row_list[x] = '#' if is_hub_map else 'G'
                     elif char in ['B', 'K']:
-                        row_list[x] = '7' if self.current_map_name == "map.txt" else 'G'
+                        row_list[x] = '7' if is_hub_map else 'G'
                     elif char in ['O', 'S', 'l', 'r']:
-                        row_list[x] = '6' if self.current_map_name == "map.txt" else 'G'
+                        row_list[x] = '6' if is_hub_map else 'G'
                     elif char in ['u', 'd']:
-                        row_list[x] = '#' if self.current_map_name == "map.txt" else 'G'
+                        row_list[x] = '#' if is_hub_map else 'G'
                     else:
                         row_list[x] = 'G'
             modified_map.append(''.join(row_list))

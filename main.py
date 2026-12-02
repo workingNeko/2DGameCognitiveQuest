@@ -295,15 +295,30 @@ def main():
                         pygame.key.set_mods(0)
                         pygame.event.pump()
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_f:
-                pygame.display.toggle_fullscreen()
-                cur_screen = pygame.display.get_surface()
-                if cur_screen is not None and cur_screen is not screen:
-                    screen = cur_screen
-                    if hasattr(main_menu, 'set_screen'):
-                        main_menu.set_screen(screen)
-                    else:
-                        main_menu.screen = screen
-                    screen_width, screen_height = screen.get_size()
+                _q3 = getattr(main_menu, 'quarter3', None)
+                _q3_typing = False
+                if getattr(main_menu, 'current_screen', '') == "quarter3" and _q3 is not None and getattr(_q3, "quiz_state", 0) == 1:
+                    _qs = getattr(_q3, "quiz_questions", None) or []
+                    _qidx = getattr(_q3, "current_question_index", 0)
+                    if 0 <= _qidx < len(_qs) and isinstance(_qs[_qidx], dict) and _qs[_qidx].get("q_type") == "identification":
+                        _q3_typing = True
+                _ss_typing = (
+                    getattr(main_menu, 'current_screen', '') == "student_select"
+                    and getattr(main_menu, 'student_select', None) is not None
+                    and getattr(main_menu.student_select, "search_active", False)
+                )
+                if _q3_typing or _ss_typing:
+                    main_menu.handle_event(event)
+                else:
+                    pygame.display.toggle_fullscreen()
+                    cur_screen = pygame.display.get_surface()
+                    if cur_screen is not None and cur_screen is not screen:
+                        screen = cur_screen
+                        if hasattr(main_menu, 'set_screen'):
+                            main_menu.set_screen(screen)
+                        else:
+                            main_menu.screen = screen
+                        screen_width, screen_height = screen.get_size()
             elif event.type == pygame.KEYDOWN and event.key in (pygame.K_F12, pygame.K_PRINT, pygame.K_F2):
                 from core.screenshot_manager import capture_screenshot
                 filepath, ok = capture_screenshot(screen)
@@ -354,7 +369,19 @@ def main():
         # Control frame rate
         clock.tick(60)  # 60 FPS
 
-    # Quit the game
+    # Quit the game cleanly: stop camera worker thread before releasing DirectShow capture handle
+    try:
+        if hasattr(main_menu, 'camera_running'):
+            main_menu.camera_running = False
+        cam_thread = getattr(main_menu, 'camera_thread', None)
+        if cam_thread is not None and cam_thread.is_alive():
+            cam_thread.join(timeout=1.0)
+        cap = getattr(main_menu, 'cap', None)
+        if cap is not None:
+            cap.release()
+            main_menu.cap = None
+    except Exception:
+        pass
     if sys.platform == "win32":
         try:
             import ctypes

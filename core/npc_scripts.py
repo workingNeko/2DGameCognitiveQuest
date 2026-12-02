@@ -1151,7 +1151,7 @@ def get_station_script(arg1, arg2, arg3=None, arg4="Student"):
         script = {
             "name": f"Station {station_index} Guardian",
             "role": f"Quest Station {station_index}",
-            "greeting": f"Greetings, {p_name}! Hold a Closed Fist to take on my challenge!",
+            "greeting": "Greetings, {player_name}! Hold a Closed Fist to take on my challenge!",
             "wrong_retry": "Hmm, not quite! Try again.",
             "out_of_tries": "Good effort! Take this quest item so you can continue!",
             "correct_praise": "Outstanding! That is correct!"
@@ -1230,7 +1230,7 @@ def get_mentor_script(arg1, arg2=None, arg3="Student"):
             "name": "Stage Mentor",
             "role": "Quarter Guardian",
             "incomplete": "Complete all 5 station challenges before passing through the portal!",
-            "complete": f"Well done, {p_name}! You have mastered all challenges! Step into the portal!"
+            "complete": "Well done, {player_name}! You have mastered all challenges! Step into the portal!"
         }
 
     inc_str = mentor["incomplete"].format(player_name=p_name)
@@ -1246,6 +1246,8 @@ def get_mentor_script(arg1, arg2=None, arg3="Student"):
         "complete": comp_str,
         "complete_dialogue": comp_str
     }
+    if "challenge" in mentor:
+        res["challenge"] = mentor["challenge"].format(player_name=p_name)
     if "wrong_riddle" in mentor:
         res["wrong_riddle"] = mentor["wrong_riddle"].format(player_name=p_name)
     if "correct_riddle" in mentor:

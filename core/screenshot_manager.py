@@ -43,8 +43,11 @@ def copy_surface_to_windows_clipboard(surface):
         kernel32.GlobalLock.restype = wintypes.LPVOID
         kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
         kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalFree.restype = wintypes.HGLOBAL
         user32.OpenClipboard.argtypes = [wintypes.HWND]
         user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+        user32.SetClipboardData.restype = wintypes.HANDLE
 
         GMEM_MOVEABLE = 0x0002
         CF_DIB = 8
@@ -55,16 +58,23 @@ def copy_surface_to_windows_clipboard(surface):
 
         p_mem = kernel32.GlobalLock(h_mem)
         if not p_mem:
+            kernel32.GlobalFree(h_mem)
             return False
 
         ctypes.memmove(p_mem, dib_data, len(dib_data))
         kernel32.GlobalUnlock(h_mem)
 
         if user32.OpenClipboard(None):
-            user32.EmptyClipboard()
-            user32.SetClipboardData(CF_DIB, h_mem)
-            user32.CloseClipboard()
-            return True
+            try:
+                user32.EmptyClipboard()
+                res = user32.SetClipboardData(CF_DIB, h_mem)
+                if res:
+                    return True
+                kernel32.GlobalFree(h_mem)
+                return False
+            finally:
+                user32.CloseClipboard()
+        kernel32.GlobalFree(h_mem)
         return False
     except Exception as e:
         print(f"[SCREENSHOT] Clipboard copy failed: {e}")
@@ -85,7 +95,7 @@ def capture_screenshot(surface=None):
 
     try:
         target_dir = get_screenshots_directory()
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
         filename = f"CognitiveMaze_{timestamp}.png"
         filepath = os.path.join(target_dir, filename)
 

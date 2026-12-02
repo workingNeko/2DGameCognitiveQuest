@@ -220,18 +220,20 @@ class QuestPathfinderGuide:
         # ----------------------------------------------------
         if max_stations > 0 and st_idx <= max_stations:
             def is_station_answered(sid):
-                if hasattr(self.q, 'shape_npcs') and sid in self.q.shape_npcs:
+                if hasattr(self.q, 'shape_npcs') and isinstance(self.q.shape_npcs, dict) and sid in self.q.shape_npcs:
                     return self.q.shape_npcs[sid].get('answered', False)
-                if hasattr(self.q, 'station_npc_info') and sid in self.q.station_npc_info:
+                if hasattr(self.q, 'station_npc_info') and isinstance(self.q.station_npc_info, dict) and sid in self.q.station_npc_info:
                     return self.q.station_npc_info[sid].get('cleared', False)
-                if hasattr(self.q, 'answered_stations'):
+                if hasattr(self.q, 'station_npcs') and isinstance(self.q.station_npcs, dict) and sid in self.q.station_npcs:
+                    return self.q.station_npcs[sid].get('answered', False)
+                if hasattr(self.q, 'answered_stations') and isinstance(self.q.answered_stations, (set, list, tuple)):
                     return sid in self.q.answered_stations
                 return False
 
             station_names_map = STATION_NAMES.get(self.quarter_id, {})
 
             # If current station pointer is active and unanswered, guide to it
-            if st_idx in quiz_stations and not is_station_answered(st_idx):
+            if st_idx <= max_stations and st_idx in quiz_stations and not is_station_answered(st_idx):
                 tx, ty = quiz_stations[st_idx]
                 t_name = station_names_map.get(st_idx, f"Station {st_idx}")
                 return (tx, ty, t_name, False)
@@ -382,7 +384,7 @@ class QuestPathfinderGuide:
         return None
 
     def find_walkable_path(self, start, end):
-        """BFS pathfinding from start (x, y) to end (x, y) on tile grid."""
+        """BFS pathfinding from start (x, y) to end (x, y) on tile grid (O(V) parent reconstruction)."""
         if start == end:
             return [start]
 
@@ -391,40 +393,44 @@ class QuestPathfinderGuide:
         rows = len(game_map)
         if rows == 0:
             return []
-        cols = len(game_map[0])
 
         # If end tile is solid/non-walkable, find adjacent walkable neighbors
         end_targets = {end}
-        if 0 <= end[1] < rows and 0 <= end[0] < cols:
+        if 0 <= end[1] < rows and 0 <= end[0] < len(game_map[end[1]]):
             if game_map[end[1]][end[0]] not in walkable:
                 adj = []
                 for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
                     nx, ny = end[0] + dx, end[1] + dy
-                    if 0 <= ny < rows and 0 <= nx < cols and game_map[ny][nx] in walkable:
+                    if 0 <= ny < rows and 0 <= nx < len(game_map[ny]) and game_map[ny][nx] in walkable:
                         adj.append((nx, ny))
                 if adj:
                     end_targets = set(adj)
 
-        queue = collections.deque([[start]])
-        seen = {start}
+        queue = collections.deque([start])
+        parent = {start: None}
         directions = [(1, 0), (-1, 0), (0, 1), (0, -1)]
 
         while queue:
-            path = queue.popleft()
-            curr = path[-1]
+            curr = queue.popleft()
             if curr in end_targets:
+                path = []
+                node = curr
+                while node is not None:
+                    path.append(node)
+                    node = parent[node]
+                path.reverse()
                 if curr != end:
-                    return path + [end]
+                    path.append(end)
                 return path
 
             cx, cy = curr
             for dx, dy in directions:
                 nx, ny = cx + dx, cy + dy
-                if 0 <= ny < rows and 0 <= nx < cols:
+                if 0 <= ny < rows and 0 <= nx < len(game_map[ny]):
                     tile = game_map[ny][nx]
-                    if tile in walkable and (nx, ny) not in seen:
-                        seen.add((nx, ny))
-                        queue.append(path + [(nx, ny)])
+                    if tile in walkable and (nx, ny) not in parent:
+                        parent[(nx, ny)] = curr
+                        queue.append((nx, ny))
 
         # Fallback straight direct line if enclosed
         return [start, end]
@@ -432,9 +438,11 @@ class QuestPathfinderGuide:
     def update(self, dt=0.016):
         """Recalculate path periodically or when positions shift."""
         if not is_objective_finder_enabled():
+            self.active = False
             self.cached_path_world = []
             self.current_target_info = None
             return
+        self.active = True
 
         now = time.time()
         tile_size = 32

@@ -115,26 +115,16 @@ class AudioManager:
             print(f"[WARN] AudioManager: Error reading audio settings: {e}")
 
     def save_settings(self):
-        """Persists current volume, mute, and objective finder settings to disk."""
+        """Persists current volume, mute, and objective finder settings atomically via settings_manager."""
         try:
-            os.makedirs(os.path.dirname(self.settings_file), exist_ok=True)
-            data = {}
-            if os.path.exists(self.settings_file):
-                try:
-                    with open(self.settings_file, "r", encoding="utf-8") as f:
-                        data = json.load(f)
-                except Exception:
-                    pass
-            data["music_volume"] = round(self.music_volume, 2)
-            data["sfx_volume"] = round(self.sfx_volume, 2)
-            data["music_muted"] = self.music_muted
-            data["sfx_muted"] = self.sfx_muted
-            data["objective_finder"] = self.objective_finder_enabled
-
-            temp_path = f"{self.settings_file}.tmp_{os.getpid()}"
-            with open(temp_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=4)
-            os.replace(temp_path, self.settings_file)
+            from .settings_manager import save_settings as sm_save_settings
+            sm_save_settings({
+                "music_volume": round(self.music_volume, 2),
+                "sfx_volume": round(self.sfx_volume, 2),
+                "music_muted": self.music_muted,
+                "sfx_muted": self.sfx_muted,
+                "objective_finder": self.objective_finder_enabled,
+            })
         except Exception as e:
             print(f"[WARN] AudioManager: Error saving audio settings: {e}")
 
@@ -144,11 +134,6 @@ class AudioManager:
     def set_objective_finder_enabled(self, enabled):
         self.objective_finder_enabled = bool(enabled)
         self.save_settings()
-        try:
-            from .settings_manager import set_objective_finder_enabled as sm_set
-            sm_set(self.objective_finder_enabled)
-        except Exception:
-            pass
         return self.objective_finder_enabled
 
     def toggle_objective_finder(self):

@@ -67,11 +67,23 @@ class CurrencyPuzzle(BaseCognitivePuzzle):
         self.target_value: int = 150
         self.items: List[CurrencyItem] = []
         self.dragged_item: Optional[CurrencyItem] = None
-        self.source_bank_rect: pygame.Rect = pygame.Rect(60, 120, 480, 480)
-        self.target_tray_rect: pygame.Rect = pygame.Rect(620, 120, 580, 480)
+        sw, sh = screen_size
+        panel_h = min(480, max(280, sh - 180))
+        bank_w = min(480, max(300, int(sw * 0.42)))
+        tray_w = min(580, max(300, sw - bank_w - 100))
+        margin_x = max(24, (sw - bank_w - tray_w - 40) // 2)
+        panel_y = max(100, (sh - panel_h) // 2)
+        self.source_bank_rect: pygame.Rect = pygame.Rect(margin_x, panel_y, bank_w, panel_h)
+        self.target_tray_rect: pygame.Rect = pygame.Rect(margin_x + bank_w + 40, panel_y, tray_w, panel_h)
         self.current_sum: int = 0
 
         super().__init__(config=config, state_machine=state_machine, audio_manager=audio_manager, screen_size=screen_size)
+
+    def close(self, completed: bool = False) -> None:
+        if self.dragged_item is not None:
+            self.dragged_item.is_dragging = False
+            self.dragged_item = None
+        super().close(completed=completed)
 
     def load_config(self, config: Dict[str, Any]) -> None:
         self.puzzle_id = config.get("id", "q2_currency")
@@ -127,6 +139,12 @@ class CurrencyPuzzle(BaseCognitivePuzzle):
                 pygame.draw.rect(surf, (255, 255, 255), (0, 0, w, h), width=2, border_radius=6)
                 txt = font_label.render(label, True, (255, 255, 255))
                 surf.blit(txt, ((w - txt.get_width()) // 2, (h - txt.get_height()) // 2))
+
+            if pygame.display.get_surface() is not None:
+                try:
+                    surf = surf.convert_alpha()
+                except Exception:
+                    pass
 
             gx = (i % 3) * col_gap
             gy = (i // 3) * row_gap

@@ -9,7 +9,9 @@ import pygame
 
 _IO_SAVE_LOCK = threading.RLock()
 _ASYNC_QUEUE_LOCK = threading.Lock()
+_SAVE_CACHE_LOCK = threading.RLock()
 _PENDING_ASYNC_SAVES = {}
+_PATH_GENERATIONS = {}
 _ASYNC_WORKER_RUNNING = False
 
 def cleanup_orphaned_tmp_saves():
@@ -77,15 +79,21 @@ def atomic_save_json(path, data):
                         break
 
             if saved_ok:
-                # Maintain a verified shadow backup file (.bak) for power-interruption recovery
+                # Maintain a verified shadow backup file (.bak) atomically for power-interruption recovery
+                bak_tmp = f"{path}.bak.tmp_{os.getpid()}_{threading.get_ident()}_{int(time.time()*1000)}"
                 try:
                     bak_path = f"{path}.bak"
-                    with open(bak_path, "wb") as bf:
+                    with open(bak_tmp, "wb") as bf:
                         bf.write(payload_bytes)
                         bf.flush()
                         os.fsync(bf.fileno())
+                    os.replace(bak_tmp, bak_path)
                 except Exception:
-                    pass
+                    if os.path.exists(bak_tmp):
+                        try:
+                            os.remove(bak_tmp)
+                        except Exception:
+                            pass
                 invalidate_save_cache()
                 return True
         except Exception as e:
@@ -97,6 +105,13 @@ def atomic_save_json(path, data):
             raise e
 
 
+def _bump_path_generation(path):
+    with _ASYNC_QUEUE_LOCK:
+        gen = _PATH_GENERATIONS.get(path, 0) + 1
+        _PATH_GENERATIONS[path] = gen
+        return gen
+
+
 def _async_save_worker():
     global _ASYNC_WORKER_RUNNING
     while True:
@@ -104,10 +119,15 @@ def _async_save_worker():
             if not _PENDING_ASYNC_SAVES:
                 _ASYNC_WORKER_RUNNING = False
                 return
-            path, payload = next(iter(_PENDING_ASYNC_SAVES.items()))
+            path, item = next(iter(_PENDING_ASYNC_SAVES.items()))
             del _PENDING_ASYNC_SAVES[path]
+        gen, payload = item if isinstance(item, tuple) and len(item) == 2 else (None, item)
         try:
-            atomic_save_json(path, payload)
+            with _IO_SAVE_LOCK:
+                with _ASYNC_QUEUE_LOCK:
+                    cur_gen = _PATH_GENERATIONS.get(path, 0)
+                if gen is None or gen == cur_gen:
+                    atomic_save_json(path, payload)
         except Exception as e:
             print(f"[WARN] Background autosave write failed for {path}: {e}")
         time.sleep(0.002)
@@ -121,9 +141,14 @@ def flush_pending_async_saves():
                 break
             pending_items = list(_PENDING_ASYNC_SAVES.items())
             _PENDING_ASYNC_SAVES.clear()
-        for path, payload in pending_items:
+        for path, item in pending_items:
+            gen, payload = item if isinstance(item, tuple) and len(item) == 2 else (None, item)
             try:
-                atomic_save_json(path, payload)
+                with _IO_SAVE_LOCK:
+                    with _ASYNC_QUEUE_LOCK:
+                        cur_gen = _PATH_GENERATIONS.get(path, 0)
+                    if gen is None or gen == cur_gen:
+                        atomic_save_json(path, payload)
             except Exception as e:
                 print(f"[WARN] Flush pending save failed for {path}: {e}")
 
@@ -147,37 +172,61 @@ def _extract_student_id(student_id):
             return str(sid).strip()
     return None
 
+def _sanitize_save_filename(raw_id):
+    """Sanitize student identifier to prevent path traversal outside db/saves/."""
+    if not raw_id:
+        return None
+    base = os.path.basename(str(raw_id).replace("\\", "/")).strip()
+    cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", base).strip(".")
+    if not cleaned or cleaned in (".", "..") or ".." in cleaned:
+        cleaned = re.sub(r"[^A-Za-z0-9_-]", "_", base).strip("_")
+    return cleaned or None
+
 def get_save_path(student_id):
     student_id = _extract_student_id(student_id)
-    os.makedirs("db/saves", exist_ok=True)
-    return f"db/saves/{student_id}.json"
+    safe_id = _sanitize_save_filename(student_id)
+    if not safe_id:
+        return None
+    saves_dir = os.path.realpath("db/saves")
+    os.makedirs(saves_dir, exist_ok=True)
+    candidate = os.path.realpath(os.path.join(saves_dir, f"{safe_id}.json"))
+    if not candidate.startswith(saves_dir + os.sep):
+        return None
+    return f"db/saves/{safe_id}.json"
 
 def check_save_exists(student_id):
     student_id = _extract_student_id(student_id)
     if not student_id:
         return False
     path = get_save_path(student_id)
-    if not os.path.exists(path):
+    if not path:
         return False
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            # Verify actual gameplay progress exists (completed quarters, summatives, tutorial, or stage data)
-            q = data.get("completed_quarters", {})
-            has_completed_q = any(
-                (isinstance(v, dict) and v.get("completed")) or (isinstance(v, bool) and v)
-                for v in q.values()
-            )
-            s = data.get("completed_summatives", {})
-            has_completed_s = any(
-                (isinstance(v, dict) and v.get("completed")) or (isinstance(v, bool) and v)
-                for v in s.values()
-            )
-            has_tutorial = bool(data.get("tutorial_completed"))
-            has_stage = bool(data.get("stage_select"))
-            return has_completed_q or has_completed_s or has_tutorial or has_stage
-    except Exception:
-        return False
+    for cand in (path, f"{path}.bak"):
+        if not os.path.exists(cand):
+            continue
+        try:
+            with open(cand, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if not isinstance(data, dict):
+                    continue
+                # Verify actual gameplay progress exists (completed quarters, summatives, tutorial, or stage data)
+                q = data.get("completed_quarters", {})
+                has_completed_q = any(
+                    (isinstance(v, dict) and v.get("completed")) or (isinstance(v, bool) and v)
+                    for v in q.values()
+                )
+                s = data.get("completed_summatives", {})
+                has_completed_s = any(
+                    (isinstance(v, dict) and v.get("completed")) or (isinstance(v, bool) and v)
+                    for v in s.values()
+                )
+                has_tutorial = bool(data.get("tutorial_completed"))
+                has_stage = bool(data.get("stage_select"))
+                if has_completed_q or has_completed_s or has_tutorial or has_stage:
+                    return True
+        except Exception:
+            continue
+    return False
 
 def is_tutorial_completed(student_id):
     """Check if the given student has completed the controls/gameplay tutorial"""
@@ -238,41 +287,45 @@ def delete_student_progress(student_id, student_db_id=None, main_menu=None):
 
     with _ASYNC_QUEUE_LOCK:
         for tid in target_ids:
-            _PENDING_ASYNC_SAVES.pop(get_save_path(tid), None)
+            p = get_save_path(tid)
+            if p:
+                _PENDING_ASYNC_SAVES.pop(p, None)
+                _PATH_GENERATIONS[p] = _PATH_GENERATIONS.get(p, 0) + 1
 
     saves_dir = "db/saves"
     with _IO_SAVE_LOCK:
-        pass
-    if os.path.exists(saves_dir):
-        for fname in os.listdir(saves_dir):
-            if (fname.endswith(".json") or fname.endswith(".bak")) and fname != "audio_settings.json":
-                fpath = os.path.join(saves_dir, fname)
-                should_delete = False
-                base_name = fname.replace(".json.bak", "").replace(".bak", "").replace(".json", "")
-                if base_name in target_ids:
-                    should_delete = True
-                else:
-                    try:
-                        with open(fpath, "r", encoding="utf-8") as f:
-                            data = json.load(f)
-                            sid = str(data.get("student_id") or "")
-                            sel_id = str(data.get("selected_student", {}).get("id") or "")
-                            sel_sid = str(data.get("selected_student", {}).get("student_id") or "")
-                            if sid in target_ids or sel_id in target_ids or sel_sid in target_ids:
-                                should_delete = True
-                    except Exception:
-                        pass
-                if should_delete:
-                    try:
-                        if os.path.exists(fpath):
-                            os.remove(fpath)
-                        bak_file = f"{fpath}.bak"
-                        if os.path.exists(bak_file):
-                            os.remove(bak_file)
-                        invalidate_save_cache()
-                        print(f"[DELETE] Deleted local save file: {fpath}")
-                    except Exception as e:
-                        print(f"[WARN] Error deleting save file {fpath}: {e}")
+        if os.path.exists(saves_dir):
+            for fname in os.listdir(saves_dir):
+                if (fname.endswith(".json") or fname.endswith(".bak")) and fname != "audio_settings.json":
+                    fpath = os.path.join(saves_dir, fname)
+                    should_delete = False
+                    base_name = fname.replace(".json.bak", "").replace(".bak", "").replace(".json", "")
+                    if base_name in target_ids:
+                        should_delete = True
+                    else:
+                        try:
+                            with open(fpath, "r", encoding="utf-8") as f:
+                                data = json.load(f)
+                                sid = str(data.get("student_id") or "")
+                                sel = data.get("selected_student") if isinstance(data.get("selected_student"), dict) else {}
+                                sel_id = str(sel.get("id") or "")
+                                sel_sid = str(sel.get("student_id") or "")
+                                if sid in target_ids or sel_id in target_ids or sel_sid in target_ids:
+                                    should_delete = True
+                        except Exception:
+                            pass
+                    if should_delete:
+                        try:
+                            _bump_path_generation(fpath)
+                            if os.path.exists(fpath):
+                                os.remove(fpath)
+                            bak_file = f"{fpath}.bak"
+                            if os.path.exists(bak_file):
+                                os.remove(bak_file)
+                            invalidate_save_cache()
+                            print(f"[DELETE] Deleted local save file: {fpath}")
+                        except Exception as e:
+                            print(f"[WARN] Error deleting save file {fpath}: {e}")
 
     # Purge past records in the live database via db.connect_db in background daemon thread
     effective_sid = student_id or (getattr(main_menu, 'student_id', None) if main_menu else None)
@@ -310,38 +363,40 @@ def delete_student_progress(student_id, student_db_id=None, main_menu=None):
     if canonical_sid:
         tid_str = str(canonical_sid)
         clean_path = get_save_path(tid_str)
-        try:
-            first_n = sel_obj.get("first_name") or "Student"
-            resolved_pk = (
-                int(student_db_id)
-                if student_db_id and str(student_db_id).isdigit()
-                else (sel_obj.get("id") if sel_obj.get("id") is not None else 9)
-            )
-            student_clean_data = {
-                "student_id": tid_str,
-                "selected_student": {
-                    "id": resolved_pk,
+        if clean_path:
+            try:
+                first_n = sel_obj.get("first_name") or "Student"
+                resolved_pk = (
+                    int(student_db_id)
+                    if student_db_id and str(student_db_id).isdigit()
+                    else sel_obj.get("id")
+                )
+                student_clean_data = {
                     "student_id": tid_str,
-                    "first_name": first_n,
-                    "last_name": sel_obj.get("last_name") or "",
-                    "score": 0,
-                    "progress": 0,
-                    "level": sel_obj.get("level") or sel_obj.get("gradeLevel") or "Grade 2",
-                    "gender": sel_obj.get("gender") or "male",
-                    "section": sel_obj.get("section") or "A",
-                    "avatarColor": sel_obj.get("avatarColor") or ""
-                },
-                "current_screen": "menu",
-                "tutorial_completed": False,
-                "completed_quarters": {},
-                "completed_summatives": {},
-                "missed_questions": [],
-                "timestamp": time.time()
-            }
-            atomic_save_json(clean_path, student_clean_data)
-            print(f"[CLEAN SAVE] Created initialized fresh save for student {tid_str}")
-        except Exception as se:
-            print(f"[WARN] Error creating clean save file for {tid_str}: {se}")
+                    "selected_student": {
+                        "id": resolved_pk,
+                        "student_id": tid_str,
+                        "first_name": first_n,
+                        "last_name": sel_obj.get("last_name") or "",
+                        "score": 0,
+                        "progress": 0,
+                        "level": sel_obj.get("level") or sel_obj.get("gradeLevel") or "Grade 2",
+                        "gender": sel_obj.get("gender") or "male",
+                        "section": sel_obj.get("section") or "A",
+                        "avatarColor": sel_obj.get("avatarColor") or ""
+                    },
+                    "current_screen": "menu",
+                    "tutorial_completed": False,
+                    "completed_quarters": {},
+                    "completed_summatives": {},
+                    "missed_questions": [],
+                    "timestamp": time.time()
+                }
+                _bump_path_generation(clean_path)
+                atomic_save_json(clean_path, student_clean_data)
+                print(f"[CLEAN SAVE] Created initialized fresh save for student {tid_str}")
+            except Exception as se:
+                print(f"[WARN] Error creating clean save file for {tid_str}: {se}")
 
     # Reset in-memory session states on main_menu
     if main_menu:
@@ -404,19 +459,29 @@ def mark_quarter_completed(main_menu, quarter_name, score=100, percentage=100.0,
 
     # Update completed_summatives (13 canonical slots)
     prev_s = save_data["completed_summatives"].get(slot_key)
-    if isinstance(prev_s, dict) and prev_s.get("completed"):
-        best_s_score = max(int(prev_s.get("score", 0)), int(score))
+    prev_s_is_completed = isinstance(prev_s, dict) and prev_s.get("completed")
+    prev_s_score = int(prev_s.get("score", 0)) if prev_s_is_completed else -1
+    if prev_s_is_completed:
+        best_s_score = max(prev_s_score, int(score))
         best_s_pct = max(float(prev_s.get("percentage", 0.0)), round(float(percentage), 1))
-        best_s_tot = int(total_questions) if int(score) >= int(prev_s.get("score", 0)) else int(prev_s.get("total_questions", total_questions))
+        best_s_tot = int(total_questions) if int(score) >= prev_s_score else int(prev_s.get("total_questions", total_questions))
     else:
         best_s_score = int(score)
         best_s_pct = round(float(percentage), 1)
         best_s_tot = int(total_questions)
 
-    # Determine accurate correct answers count
-    if correct_answers is not None:
-        best_s_correct = int(correct_answers)
-    elif prev_s and "correct_answers" in prev_s and int(score) <= int(prev_s.get("score", 0)):
+    # Determine accurate correct answers count (never downgrade below a higher prior attempt)
+    if prev_s_is_completed and int(score) < prev_s_score:
+        if prev_s.get("correct_answers") is not None:
+            best_s_correct = int(prev_s["correct_answers"])
+        elif best_s_tot > 0:
+            best_s_correct = int(round((best_s_pct / 100.0) * best_s_tot))
+        else:
+            best_s_correct = 0
+    elif correct_answers is not None:
+        prev_corr = int(prev_s["correct_answers"]) if (prev_s_is_completed and prev_s.get("correct_answers") is not None and int(score) == prev_s_score) else 0
+        best_s_correct = max(int(correct_answers), prev_corr)
+    elif prev_s_is_completed and prev_s.get("correct_answers") is not None and int(score) <= prev_s_score:
         best_s_correct = int(prev_s["correct_answers"])
     elif best_s_score <= best_s_tot:
         best_s_correct = best_s_score
@@ -440,6 +505,26 @@ def mark_quarter_completed(main_menu, quarter_name, score=100, percentage=100.0,
         "recorded_date": now_str,
     }
 
+    # Update persistent missed question pool FIRST so Quarter 4 completion checks post-remediation pool
+    missed_pool = set()
+    for mid in save_data.get("missed_questions", []):
+        if mid is not None:
+            missed_pool.add(int(mid) if str(mid).isdigit() else str(mid))
+    if missed_ids:
+        for mid in missed_ids:
+            if mid is not None:
+                missed_pool.add(int(mid) if str(mid).isdigit() else str(mid))
+    if remediated_ids:
+        for rid in remediated_ids:
+            if rid is not None:
+                norm_rid = int(rid) if str(rid).isdigit() else str(rid)
+                missed_pool.discard(norm_rid)
+                missed_pool.discard(str(rid))
+    save_data["missed_questions"] = sorted(
+        list(missed_pool),
+        key=lambda x: (0, int(x)) if str(x).isdigit() else (1, str(x)),
+    )
+
     # Determine if ALL available summatives for this term are completed before marking the whole quarter completed
     if summative_num is None:
         all_term_done = True
@@ -452,7 +537,8 @@ def mark_quarter_completed(main_menu, quarter_name, score=100, percentage=100.0,
             except Exception:
                 available = [1]
         all_term_done = all(
-            bool(save_data["completed_summatives"].get(f"t{term_num}_s{s}", {}).get("completed", False))
+            (isinstance(save_data["completed_summatives"].get(f"t{term_num}_s{s}"), dict) and bool(save_data["completed_summatives"][f"t{term_num}_s{s}"].get("completed", False)))
+            or (isinstance(save_data["completed_summatives"].get(f"t{term_num}_s{s}"), bool) and save_data["completed_summatives"][f"t{term_num}_s{s}"])
             for s in available
         )
     elif quarter_name == "quarter4":
@@ -480,17 +566,6 @@ def mark_quarter_completed(main_menu, quarter_name, score=100, percentage=100.0,
         "timestamp": time.time(),
         "recorded_date": now_str,
     }
-
-    # Update persistent missed question pool
-    missed_pool = set(save_data.get("missed_questions", []))
-    if missed_ids:
-        for mid in missed_ids:
-            if mid is not None:
-                missed_pool.add(mid)
-    if remediated_ids:
-        for rid in remediated_ids:
-            missed_pool.discard(rid)
-    save_data["missed_questions"] = sorted(list(missed_pool))
 
     save_data["timestamp"] = time.time()
     save_data["last_recorded_date"] = now_str
@@ -748,24 +823,28 @@ def save_student_progress(main_menu, async_flush=False):
         
     if q_data:
         save_data["quarter_data"] = q_data
-        if q_data.get("completed"):
-            prev_q = save_data["completed_quarters"].get(q_data["quarter_name"], {})
-            best_score = max(prev_q.get("score", 0), q_data.get("score", prev_q.get("score", 100)))
-            best_pct = max(prev_q.get("percentage", 0.0), q_data.get("percentage", prev_q.get("percentage", 100.0)))
+        # Only update completed_quarters if mark_quarter_completed hasn't already recorded an authoritative entry
+        if q_data.get("completed") and q_data["quarter_name"] not in save_data["completed_quarters"]:
             save_data["completed_quarters"][q_data["quarter_name"]] = {
                 "completed": True,
-                "score": best_score,
-                "percentage": best_pct,
+                "score": int(q_data.get("score", 0)),
+                "percentage": float(q_data.get("percentage", 0.0)),
                 "timestamp": time.time()
             }
         
     path = get_save_path(student_id)
+    if not path:
+        return False
     if async_flush:
         global _ASYNC_WORKER_RUNNING
         sid_str = str(student_id)
-        _SAVE_CACHE[sid_str] = {"mtime": -1.0, "last_check": time.time(), "data": save_data}
+        snapshot = copy.deepcopy(save_data)
+        with _SAVE_CACHE_LOCK:
+            _SAVE_CACHE[sid_str] = {"mtime": -1.0, "last_check": time.time(), "data": snapshot}
         with _ASYNC_QUEUE_LOCK:
-            _PENDING_ASYNC_SAVES[path] = save_data
+            gen = _PATH_GENERATIONS.get(path, 0) + 1
+            _PATH_GENERATIONS[path] = gen
+            _PENDING_ASYNC_SAVES[path] = (gen, copy.deepcopy(snapshot))
             if not _ASYNC_WORKER_RUNNING:
                 _ASYNC_WORKER_RUNNING = True
                 threading.Thread(target=_async_save_worker, daemon=True).start()
@@ -776,6 +855,7 @@ def save_student_progress(main_menu, async_flush=False):
     try:
         with _ASYNC_QUEUE_LOCK:
             _PENDING_ASYNC_SAVES.pop(path, None)
+            _PATH_GENERATIONS[path] = _PATH_GENERATIONS.get(path, 0) + 1
         atomic_save_json(path, save_data)
         print(f"[SAVE] Student progress saved successfully to: {path}")
         # Notify autosave manager for on-screen visual confirmation badge
@@ -837,47 +917,55 @@ def gather_quarter_data(q, quarter_name):
 _SAVE_CACHE = {}
 
 def invalidate_save_cache(student_id=None):
-    """Invalidates the in-memory save cache."""
-    global _SAVE_CACHE
-    if student_id is not None:
-        sid = _extract_student_id(student_id)
-        if sid:
-            _SAVE_CACHE.pop(sid, None)
-            _SAVE_CACHE.pop(str(student_id), None)
-    else:
-        _SAVE_CACHE.clear()
+    """Invalidates the in-memory save cache thread-safely."""
+    with _SAVE_CACHE_LOCK:
+        if student_id is not None:
+            sid = _extract_student_id(student_id)
+            if sid:
+                _SAVE_CACHE.pop(sid, None)
+                _SAVE_CACHE.pop(str(student_id), None)
+        else:
+            _SAVE_CACHE.clear()
 
 def load_student_progress(student_id):
     student_id = _extract_student_id(student_id)
     if not student_id:
         return None
     path = get_save_path(student_id)
+    if not path:
+        return None
     with _ASYNC_QUEUE_LOCK:
-        pending = _PENDING_ASYNC_SAVES.get(path)
-    if pending is not None:
-        return copy.deepcopy(pending)
+        pending_item = _PENDING_ASYNC_SAVES.get(path)
+    if pending_item is not None:
+        pending_payload = pending_item[1] if isinstance(pending_item, tuple) and len(pending_item) == 2 else pending_item
+        return copy.deepcopy(pending_payload)
     bak_path = f"{path}.bak"
     if not os.path.exists(path) and not os.path.exists(bak_path):
-        _SAVE_CACHE.pop(str(student_id), None)
+        with _SAVE_CACHE_LOCK:
+            _SAVE_CACHE.pop(str(student_id), None)
         return None
     try:
         now = time.time()
         sid_str = str(student_id)
-        cached = _SAVE_CACHE.get(sid_str)
-        if cached is not None and (now - cached.get("last_check", 0) < 0.2):
-            return cached.get("data")
+        with _SAVE_CACHE_LOCK:
+            cached = _SAVE_CACHE.get(sid_str)
+            if cached is not None and (now - cached.get("last_check", 0) < 0.2):
+                return copy.deepcopy(cached.get("data"))
 
         if os.path.exists(path):
             mtime = os.path.getmtime(path)
-            if cached is not None and cached.get("mtime") == mtime:
-                cached["last_check"] = now
-                return cached.get("data")
+            with _SAVE_CACHE_LOCK:
+                cached = _SAVE_CACHE.get(sid_str)
+                if cached is not None and cached.get("mtime") == mtime:
+                    cached["last_check"] = now
+                    return copy.deepcopy(cached.get("data"))
 
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 if not isinstance(data, dict) or not data:
                     raise ValueError("Save file empty or malformed")
-                _SAVE_CACHE[sid_str] = {"mtime": mtime, "last_check": now, "data": data}
+                with _SAVE_CACHE_LOCK:
+                    _SAVE_CACHE[sid_str] = {"mtime": mtime, "last_check": now, "data": copy.deepcopy(data)}
                 return data
         else:
             raise FileNotFoundError(f"{path} missing, falling back to backup")
@@ -891,7 +979,7 @@ def load_student_progress(student_id):
                 if isinstance(bak_data, dict) and bak_data:
                     print(f"[AUTOSAVE RECOVERY] Restored save data from power-safe backup: {bak_path}")
                     atomic_save_json(path, bak_data)
-                    return bak_data
+                    return copy.deepcopy(bak_data)
             except Exception as be:
                 print(f"[WARN] Backup recovery also failed: {be}")
         return None
@@ -1048,22 +1136,23 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
                 corr = int(r.get("correctAnswers") or r.get("correct_answers") or (round((pct / 100.0) * tot) if tot > 0 else score))
                 corr = max(0, min(corr, tot if tot > 0 else corr))
 
-                # Slot tracking
-                prev_s = cloud_summatives.get(slot_key)
-                if prev_s is None or score >= int(prev_s.get("score", -1)):
-                    cloud_summatives[slot_key] = {
-                        "completed": True,
-                        "score": score,
-                        "correct_answers": corr,
-                        "percentage": round(pct, 1),
-                        "total_questions": tot,
-                        "term": term_num,
-                        "summative": s_num,
-                        "slot": slot_key,
-                        "label": slot_label,
-                        "timestamp": time.time(),
-                        "recorded_date": cloud_date,
-                    }
+                # Slot tracking (skip unknown/None slots)
+                if slot_key is not None:
+                    prev_s = cloud_summatives.get(slot_key)
+                    if prev_s is None or score >= int(prev_s.get("score", -1)):
+                        cloud_summatives[slot_key] = {
+                            "completed": True,
+                            "score": score,
+                            "correct_answers": corr,
+                            "percentage": round(pct, 1),
+                            "total_questions": tot,
+                            "term": term_num,
+                            "summative": s_num,
+                            "slot": slot_key,
+                            "label": slot_label,
+                            "timestamp": time.time(),
+                            "recorded_date": cloud_date,
+                        }
 
                 # Legacy quarter tracking
                 if q_num in (1, 2, 3, 4):
@@ -1146,21 +1235,31 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
         cloud_summ_keys = set(cloud_summatives.keys())
         deleted_q_nums = local_q_nums - cloud_q_nums
 
+        # Protect local progress from destructive deletion while offline uploads are still pending or in flight
+        has_pending_offline = False
+        try:
+            has_pending_offline = (db._count_pending_sync() > 0) or bool(getattr(db, '_is_syncing_offline', False))
+        except Exception:
+            has_pending_offline = False
+
         # CASE 1: Cloud has ZERO records for this student, but local has completed stages
-        # -> Student's progress was wiped / deleted on the webapp!
-        if len(cloud_q_nums) == 0 and len(cloud_summ_keys) == 0 and (len(local_q_nums) > 0 or len(summ_dict) > 0):
-            for p in (matching_save_paths or {save_path}):
-                if os.path.exists(p):
-                    try:
-                        os.remove(p)
-                    except Exception:
-                        pass
-                bak = f"{p}.bak"
-                if os.path.exists(bak):
-                    try:
-                        os.remove(bak)
-                    except Exception:
-                        pass
+        # -> Student's progress was wiped / deleted on the webapp (ONLY when no offline sync is pending)!
+        if not has_pending_offline and len(cloud_q_nums) == 0 and len(cloud_summ_keys) == 0 and (len(local_q_nums) > 0 or len(summ_dict) > 0):
+            with _IO_SAVE_LOCK:
+                for p in (matching_save_paths or {save_path}):
+                    if p:
+                        _bump_path_generation(p)
+                    if p and os.path.exists(p):
+                        try:
+                            os.remove(p)
+                        except Exception:
+                            pass
+                    bak = f"{p}.bak" if p else None
+                    if bak and os.path.exists(bak):
+                        try:
+                            os.remove(bak)
+                        except Exception:
+                            pass
             for tsid in target_sids:
                 invalidate_save_cache(tsid)
 
@@ -1172,8 +1271,8 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
                     main_menu.completed_quarters = {}
                 if hasattr(main_menu, 'completed_summatives'):
                     main_menu.completed_summatives = {}
-                if hasattr(main_menu, 'create_buttons'):
-                    main_menu.create_buttons()
+                if hasattr(main_menu, 'setup_buttons'):
+                    main_menu.setup_buttons()
 
             print(f"[CLOUD SYNC] Web app deleted all data for student {target_sid}. Local saves cleared.")
             return {"synced": True, "action": "reset_all", "deleted_stages": list(local_q_nums)}
@@ -1181,7 +1280,7 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
         # CASE 2: Specific stage(s) deleted on webapp, or higher scores present on cloud
         updated = False
         deleted_keys = []
-        if deleted_q_nums:
+        if not has_pending_offline and deleted_q_nums:
             for qn in deleted_q_nums:
                 k = f"quarter{qn}"
                 if k in comp_dict:
@@ -1194,6 +1293,15 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
                         summ_dict.pop(sk, None)
             updated = True
 
+        # Also purge individually deleted summatives when cloud has authoritative summative slots
+        if not has_pending_offline and cloud_summ_keys:
+            deleted_summs = [sk for sk in list(summ_dict.keys()) if sk not in cloud_summ_keys]
+            if deleted_summs:
+                for sk in deleted_summs:
+                    summ_dict.pop(sk, None)
+                    deleted_keys.append(sk)
+                updated = True
+
         for qn, qinfo in cloud_stages.items():
             k = f"quarter{qn}"
             prev = comp_dict.get(k)
@@ -1202,6 +1310,8 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
                 updated = True
 
         for sk, sinfo in cloud_summatives.items():
+            if sk is None:
+                continue
             prev_s = summ_dict.get(sk)
             if not isinstance(prev_s, dict) or not prev_s.get("completed") or int(sinfo["score"]) != int(prev_s.get("score", -1)):
                 summ_dict[sk] = dict(sinfo)
@@ -1217,13 +1327,16 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
 
             local_save["completed_quarters"] = comp_dict
             local_save["completed_summatives"] = summ_dict
-            local_save["missed_questions"] = net_missed
+            if cloud_missed_ids or cloud_remediated_ids:
+                local_save["missed_questions"] = net_missed
             local_save["timestamp"] = time.time()
             if isinstance(local_save.get("selected_student"), dict):
                 local_save["selected_student"]["score"] = new_score
                 local_save["selected_student"]["progress"] = new_prog
             for p in (matching_save_paths or {save_path}):
-                atomic_save_json(p, local_save)
+                if p:
+                    _bump_path_generation(p)
+                    atomic_save_json(p, local_save)
             for tsid in target_sids:
                 invalidate_save_cache(tsid)
 
@@ -1231,8 +1344,8 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
                 if getattr(main_menu, 'selected_student', None):
                     main_menu.selected_student["score"] = new_score
                     main_menu.selected_student["progress"] = new_prog
-                if hasattr(main_menu, 'create_buttons'):
-                    main_menu.create_buttons()
+                if hasattr(main_menu, 'setup_buttons'):
+                    main_menu.setup_buttons()
 
             print(f"[CLOUD SYNC] Synced student {target_sid} with web app: {len(deleted_keys)} deleted stage(s), score={new_score}, progress={new_prog}%.")
             return {"synced": True, "action": "updated", "deleted_stages": deleted_keys, "total_score": new_score, "progress": new_prog}
@@ -1303,7 +1416,9 @@ def apply_student_progress(main_menu, save_data):
     elif current_screen in ["quarter1", "quarter2", "quarter3", "quarter4"]:
         comp_qs = save_data.get("completed_quarters", {})
         q_data = save_data.get("quarter_data", {})
-        if comp_qs.get(current_screen, {}).get("completed", False) or q_data.get("completed", False):
+        cur_q_entry = comp_qs.get(current_screen)
+        cur_q_done = (isinstance(cur_q_entry, dict) and cur_q_entry.get("completed", False)) or (isinstance(cur_q_entry, bool) and cur_q_entry)
+        if cur_q_done or q_data.get("completed", False):
             # Quarter was already completed - resume in Stage Select hub instead of completed quarter
             from screens.stageselect import StageSelect
             main_menu.current_screen = "stage_select"
@@ -1429,6 +1544,7 @@ def apply_student_progress(main_menu, save_data):
             ss.skeleton_dialogue_state = ss_data.get("skeleton_dialogue_state", 0)
             ss.bromen_dialogue_state = ss_data.get("bromen_dialogue_state", 0)
             ss.player_following_target = ss_data.get("player_following_target", None)
+            ss.barriers_lifted = ss_data.get("barriers_lifted", False)
             
             ss.camera_x = ss.player_x + 16 - (ss.width // 2) / 1.50
             ss.camera_y = ss.player_y + 16 - (ss.height // 2) / 1.50
@@ -1471,21 +1587,15 @@ def show_saving_and_exit(main_menu, target_screen="menu"):
     
     # Step 4: Perform cleanup and state change
     # Safely clear screen objects in main_menu
-    if main_menu.quarter1 and hasattr(main_menu.quarter1, 'cleanup'):
-        main_menu.quarter1.cleanup()
-    main_menu.quarter1 = None
-    if main_menu.quarter2 and hasattr(main_menu.quarter2, 'cleanup'):
-        main_menu.quarter2.cleanup()
-    main_menu.quarter2 = None
-    if main_menu.quarter3 and hasattr(main_menu.quarter3, 'cleanup'):
-        main_menu.quarter3.cleanup()
-    main_menu.quarter3 = None
-    if main_menu.quarter4 and hasattr(main_menu.quarter4, 'cleanup'):
-        main_menu.quarter4.cleanup()
-    main_menu.quarter4 = None
-    if main_menu.stage_select and hasattr(main_menu.stage_select, 'cleanup'):
-        main_menu.stage_select.cleanup()
-    main_menu.stage_select = None
+    for _attr in ('quarter1', 'quarter2', 'quarter3', 'quarter4', 'stage_select', 'tutorial'):
+        _obj = getattr(main_menu, _attr, None)
+        if _obj is not None and hasattr(_obj, 'cleanup'):
+            try:
+                _obj.cleanup()
+            except Exception:
+                pass
+        if hasattr(main_menu, _attr):
+            setattr(main_menu, _attr, None)
     
     # Reset states
     main_menu.current_screen = target_screen

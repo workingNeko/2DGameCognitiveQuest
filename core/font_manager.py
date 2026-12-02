@@ -459,6 +459,12 @@ class SafeFont(_ORIG_FONT):
         cached = _TEXT_SURF_CACHE.get(cache_key)
         if cached is not None:
             _TEXT_SURF_CACHE.move_to_end(cache_key)
+            if background is None:
+                # Preserve per-pixel SRCALPHA transparency; set_alpha(None) strips SDL_SRCALPHA in Pygame/SDL2
+                if cached.get_alpha() != 255:
+                    cached.set_alpha(255)
+            elif cached.get_alpha() is not None:
+                cached.set_alpha(None)
             return cached
 
         try:

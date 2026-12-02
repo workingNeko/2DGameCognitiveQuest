@@ -187,9 +187,10 @@ def get_in_game_portrait(speaker_name=None, student_info=None, target_size=(230,
             if img:
                 surf = pygame.transform.scale(img, target_size)
 
-    # Default fallback to player
+    # Default fallback to player (keyed by student gender so switching students never serves stale gender portrait)
     if surf is None:
         surf = get_player_portrait(student_info, target_size)
+        return surf
 
     _PORTRAIT_CACHE[cache_key] = surf
     return surf

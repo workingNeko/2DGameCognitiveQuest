@@ -51,9 +51,8 @@ class BaseCognitivePuzzle(ABC):
         # Close button UI rect
         self.close_btn_rect = pygame.Rect(self.screen_width - 80, 20, 60, 40)
 
-        # Call subclass initialization if config provided
-        if self.config:
-            self.load_config(self.config)
+        # Always initialize subclass components (using empty dict defaults when config omitted)
+        self.load_config(self.config if isinstance(self.config, dict) else {})
 
     def _play_sfx(self, sfx_name: str) -> None:
         """Plays puzzle sound effect compatibly across AudioManager.play_sfx and mock play_sound."""
@@ -88,6 +87,8 @@ class BaseCognitivePuzzle(ABC):
         Activates the puzzle and pushes State.CognitivePuzzle to the State Machine.
         Freezes player overworld movement and pauses scene logic.
         """
+        if self.is_active:
+            return
         self.is_active = True
         self.time_elapsed = 0.0
         if self.state_machine:

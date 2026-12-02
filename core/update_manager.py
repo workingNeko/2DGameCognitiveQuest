@@ -1,6 +1,7 @@
 # core/update_manager.py - Non-blocking In-App Update Manager for Cognitive Quest
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -306,19 +307,20 @@ class UpdateManager:
                 error_msg = "Connection timed out or network offline."
             result_state = UpdateState.ERROR
 
-        # Step 5: Apply results thread-safely
+        # Step 5: Apply results thread-safely (never clobber an active/completed download)
         with self._lock:
-            self.state = result_state
-            self.latest_version = latest_ver
-            self.release_name = rel_name
-            self.release_notes = rel_notes
-            self.download_url = dl_url
-            self.published_at = pub_at
-            self.error_message = error_msg
-            self.last_checked_time = time.time()
-            self.installer_download_url = installer_url
-            self.installer_asset_name = installer_name
-            self.installer_expected_size = installer_size
+            if self.state not in (UpdateState.DOWNLOADING, UpdateState.READY_TO_INSTALL):
+                self.state = result_state
+                self.latest_version = latest_ver
+                self.release_name = rel_name
+                self.release_notes = rel_notes
+                self.download_url = dl_url
+                self.published_at = pub_at
+                self.error_message = error_msg
+                self.last_checked_time = time.time()
+                self.installer_download_url = installer_url
+                self.installer_asset_name = installer_name
+                self.installer_expected_size = installer_size
 
         if on_complete and callable(on_complete):
             try:
@@ -378,10 +380,15 @@ class UpdateManager:
                 updates_dir = tempfile.gettempdir()
 
             clean_ver = self.get_clean_latest_version() or "latest"
-            fname = self.installer_asset_name or f"CognitiveMaze-Setup-v{clean_ver}.exe"
-            target_path = os.path.join(updates_dir, fname)
+            raw_fname = self.installer_asset_name or f"CognitiveMaze-Setup-v{clean_ver}.exe"
+            safe_fname = os.path.basename(str(raw_fname).replace("\\", "/")).strip()
+            safe_fname = re.sub(r"[^A-Za-z0-9._-]", "_", safe_fname).lstrip(".")
+            if not safe_fname or not safe_fname.lower().endswith(".exe"):
+                safe_fname = f"CognitiveMaze-Setup-v{clean_ver}.exe"
+            target_path = os.path.join(updates_dir, safe_fname)
 
             # Fast-path: if verified installer was already completely downloaded previously
+            fast_path_hit = False
             if self._is_valid_installer_file(target_path, self.installer_expected_size):
                 self.installer_path = target_path
                 self.download_progress = 1.0
@@ -389,22 +396,28 @@ class UpdateManager:
                 self.total_bytes = self.downloaded_bytes
                 self.state = UpdateState.READY_TO_INSTALL
                 self._pending_auto_install = self.auto_install
-                if on_complete and callable(on_complete):
-                    try:
-                        on_complete(self)
-                    except Exception:
-                        pass
-                return True
+                fast_path_hit = True
 
-            self.state = UpdateState.DOWNLOADING
-            self.download_progress = 0.0
-            self.downloaded_bytes = 0
-            self.total_bytes = self.installer_expected_size
-            self.download_speed_bps = 0.0
-            self.download_error = None
-            self._cancel_requested = False
+            if not fast_path_hit:
+                self.state = UpdateState.DOWNLOADING
+                self.download_progress = 0.0
+                self.downloaded_bytes = 0
+                self.total_bytes = self.installer_expected_size
+                self.download_speed_bps = 0.0
+                self.download_error = None
+                self._cancel_requested = False
+                self._download_gen = getattr(self, "_download_gen", 0) + 1
+                gen = self._download_gen
 
-        tmp_path = target_path + ".tmp"
+        if fast_path_hit:
+            if on_complete and callable(on_complete):
+                try:
+                    on_complete(self)
+                except Exception:
+                    pass
+            return True
+
+        tmp_path = f"{target_path}.{gen}.tmp"
         thread = threading.Thread(
             target=self._run_download_worker,
             args=(target_path, tmp_path, on_progress, on_complete),
@@ -597,10 +610,12 @@ class UpdateManager:
         script_path = os.path.join(script_dir, "apply_cognitive_update.cmd")
 
         if needs_elevation and app_dir:
-            ps_args = f"'/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/DIR=\"{app_dir}\"'"
+            inst_ps = os.path.abspath(installer_path).replace("'", "''")
+            dir_ps = str(app_dir).replace("'", "''")
             install_block = (
                 f'powershell -NoProfile -WindowStyle Hidden -Command '
-                f'"$p = Start-Process -FilePath \'{installer_path}\' -ArgumentList {ps_args} -Verb RunAs -Wait -PassThru; exit $p.ExitCode"\r\n'
+                f'"$q=[char]34; $a=@(\'/SILENT\',\'/SUPPRESSMSGBOXES\',\'/NORESTART\',\'/CLOSEAPPLICATIONS\',(\'/DIR=\'+$q+\'{dir_ps}\'+$q)); '
+                f'$p=Start-Process -FilePath \'{inst_ps}\' -ArgumentList $a -Verb RunAs -Wait -PassThru; exit $p.ExitCode"\r\n'
             )
         elif app_dir:
             install_block = (

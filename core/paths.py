@@ -12,7 +12,7 @@ def get_base_dir():
     PyInstaller frozen builds, and installed desktop deployments.
     """
     global _BASE_DIR
-    if _BASE_DIR is not None and os.path.isdir(os.path.join(_BASE_DIR, "assets")):
+    if _BASE_DIR is not None:
         return _BASE_DIR
 
     # 1. If running as a frozen PyInstaller binary (CognitiveMaze.exe)

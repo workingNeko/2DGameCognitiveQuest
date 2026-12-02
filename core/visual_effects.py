@@ -316,6 +316,12 @@ class SceneTransition:
         self.on_faded_callback = None
         self.color = (0, 0, 0)
         self._surf = pygame.Surface(screen_size)
+        if pygame.display.get_surface() is not None:
+            try:
+                self._surf = self._surf.convert()
+            except Exception:
+                pass
+        self._filled_color = None
 
     def start_fade_out(self, duration=0.35, on_faded=None, color=(0, 0, 0)):
         """Begins fading to black."""
@@ -366,8 +372,16 @@ class SceneTransition:
         if surface.get_size() != (self.width, self.height):
             self.width, self.height = surface.get_size()
             self._surf = pygame.Surface((self.width, self.height))
+            if pygame.display.get_surface() is not None:
+                try:
+                    self._surf = self._surf.convert()
+                except Exception:
+                    pass
+            self._filled_color = None
 
-        self._surf.fill(self.color)
+        if self._filled_color != self.color:
+            self._surf.fill(self.color)
+            self._filled_color = self.color
         self._surf.set_alpha(int(self.alpha))
         surface.blit(self._surf, (0, 0))
 

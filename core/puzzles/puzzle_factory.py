@@ -12,6 +12,7 @@ Target Hardware Constraint:
 - Target Hardware: Zero disk hits during gameplay; configs cached on first load.
 """
 
+import copy
 import os
 import json
 from typing import Dict, Type, Optional, Any, Tuple
@@ -64,7 +65,7 @@ class PuzzleFactory:
         """Loads and caches a JSON configuration from disk."""
         abs_path = resolve_path(file_path)
         if abs_path in cls._config_cache:
-            return cls._config_cache[abs_path]
+            return copy.deepcopy(cls._config_cache[abs_path])
 
         if not os.path.exists(abs_path):
             raise FileNotFoundError(f"Puzzle config file not found: {abs_path}")
@@ -73,7 +74,7 @@ class PuzzleFactory:
             data = json.load(f)
 
         cls._config_cache[abs_path] = data
-        return data
+        return copy.deepcopy(data)
 
     @classmethod
     def create_puzzle(
@@ -93,10 +94,13 @@ class PuzzleFactory:
             p_type = puzzle_type_or_config
             cfg = {"type": p_type}
         elif isinstance(puzzle_type_or_config, dict):
-            cfg = puzzle_type_or_config
+            cfg = copy.deepcopy(puzzle_type_or_config)
             p_type = cfg.get("type", "jigsaw")
         else:
             raise ValueError(f"Invalid puzzle configuration type: {type(puzzle_type_or_config)}")
+
+        if not isinstance(p_type, str) or not p_type.strip():
+            raise ValueError(f"Invalid puzzle type '{p_type}'. Registered types: {PuzzleRegistry.list_types()}")
 
         puzzle_cls = PuzzleRegistry.get(p_type)
         if not puzzle_cls:

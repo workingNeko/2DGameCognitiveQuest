@@ -58,7 +58,7 @@ class InGamePauseMenu:
         return fm_get_font("Comic Sans MS", size, bold=bold)
 
     def handle_event(self, event):
-        """Processes keyboard toggle for pause (ESC or P). Universal across all states."""
+        """Processes keyboard toggle for pause (ESC or P)."""
         if event.type == pygame.KEYDOWN:
             if event.key in [pygame.K_ESCAPE, pygame.K_p]:
                 if self.showing_controls:

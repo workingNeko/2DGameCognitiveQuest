@@ -169,7 +169,11 @@ class StudentSelect:
 
         # Fist Gesture Drag & Hold to Scroll vs Dwell Select
         if current_gesture == "FIST":
-            if not self.is_gesture_dragging:
+            if getattr(self, 'show_confirm_modal', False):
+                # Do not drag-scroll the background list while confirm modal is open
+                self.is_gesture_dragging = False
+                self.is_actively_scrolling = False
+            elif not self.is_gesture_dragging:
                 self.is_gesture_dragging = True
                 self.gesture_drag_start_y = cursor_pos[1]
                 self.gesture_drag_start_scroll = self.target_scroll_y
@@ -211,7 +215,8 @@ class StudentSelect:
                     if hold_time >= self.CLICK_HOLD_TIME and not getattr(self, '_fist_click_triggered', False):
                         self._fist_click_triggered = True
                         if self.main_menu:
-                            self.main_menu.click_ready = True
+                            self.main_menu.click_ready = False
+                            self.main_menu.fist_start_time = 0
                         self.trigger_click(self.cursor_pos)
         else:
             self.is_gesture_dragging = False
@@ -665,8 +670,8 @@ class StudentSelect:
                     if s.get("student_id") == cur_sid:
                         self.main_menu.selected_student["score"] = s.get("score", 0)
                         self.main_menu.selected_student["progress"] = s.get("progress", 0)
-                        if hasattr(self.main_menu, 'create_buttons'):
-                            self.main_menu.create_buttons()
+                        if hasattr(self.main_menu, 'setup_buttons'):
+                            self.main_menu.setup_buttons()
                         break
         except Exception as e:
             print(f"[STUDENT CLOUD SYNC WARN] {e}")
@@ -679,6 +684,9 @@ class StudentSelect:
         if not getattr(self, 'require_identity_confirm', True):
             self.select_student(student)
             return "select"
+        self.is_mouse_dragging = False
+        self.is_scrollbar_dragging = False
+        self.is_gesture_dragging = False
         if hasattr(self.main_menu, 'audio_manager') and self.main_menu.audio_manager:
             self.main_menu.audio_manager.play_sfx("click")
         self.confirm_student = student
@@ -1276,14 +1284,22 @@ class StudentSelect:
             if event.type == pygame.MOUSEMOTION:
                 self.cursor_pos = event.pos
                 return None
+            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                self.is_mouse_dragging = False
+                self.is_scrollbar_dragging = False
+                return None
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 self.cursor_pos = event.pos
                 return self.trigger_click(event.pos)
             elif event.type == pygame.KEYDOWN:
+                if time.time() < getattr(self, 'confirm_modal_cooldown', 0.0):
+                    return None
                 if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE, pygame.K_y):
                     st = self.confirm_student
                     self.show_confirm_modal = False
                     self.confirm_student = None
+                    self.is_mouse_dragging = False
+                    self.is_scrollbar_dragging = False
                     if st:
                         self.select_student(st)
                     return "select"
@@ -1292,6 +1308,9 @@ class StudentSelect:
                         self.main_menu.audio_manager.play_sfx("click")
                     self.show_confirm_modal = False
                     self.confirm_student = None
+                    self.is_mouse_dragging = False
+                    self.is_scrollbar_dragging = False
+                    self.last_click_time = pygame.time.get_ticks() / 1000.0
                     return "cancel_confirm"
             return None
 
@@ -1311,7 +1330,7 @@ class StudentSelect:
                 return "scroll"
             elif self.is_mouse_dragging and self.max_scroll_y > 0:
                 dy = event.pos[1] - self.mouse_drag_start_y
-                self.mouse_drag_dist += abs(dy)
+                self.mouse_drag_dist = max(self.mouse_drag_dist, abs(dy))
                 self.target_scroll_y = max(0.0, min(self.max_scroll_y, self.mouse_drag_start_scroll - dy))
                 return "scroll"
             return None
@@ -1338,23 +1357,23 @@ class StudentSelect:
                         self.mouse_drag_start_y = event.pos[1]
                         self.mouse_drag_start_scroll = self.target_scroll_y
                         self.mouse_drag_dist = 0.0
-                        return self.trigger_click(event.pos)
+                        # When identity confirm modal is active (real gameplay), defer click to MOUSEBUTTONUP
+                        # so dragging the list does not immediately pop open the confirmation modal.
+                        if not getattr(self, 'require_identity_confirm', True):
+                            return self.trigger_click(event.pos)
+                        return None
                 return self.trigger_click(event.pos)
-
-            elif event.button == 4:  # Wheel up
-                self.target_scroll_y = max(0.0, self.target_scroll_y - self.item_height)
-                return "scroll"
-            elif event.button == 5:  # Wheel down
-                self.target_scroll_y = min(self.max_scroll_y, self.target_scroll_y + self.item_height)
-                return "scroll"
 
         elif event.type == pygame.MOUSEBUTTONUP:
             if event.button == 1:
+                was_mouse_down_in_list = self.is_mouse_dragging
                 was_dragging = (self.is_mouse_dragging and self.mouse_drag_dist > 15.0) or self.is_scrollbar_dragging
                 self.is_mouse_dragging = False
                 self.is_scrollbar_dragging = False
                 if was_dragging:
                     return "scroll"
+                if was_mouse_down_in_list and getattr(self, 'require_identity_confirm', True):
+                    return self.trigger_click(event.pos)
 
         elif event.type == pygame.MOUSEWHEEL:
             self.target_scroll_y = max(0.0, min(self.max_scroll_y, self.target_scroll_y - event.y * self.item_height))

@@ -122,7 +122,8 @@ def infer_quarter_from_text(text):
         return direct
 
     if (
-        "summative" in low
+        "remedial" in low
+        or "remed" in low
         or "quarter 4" in low
         or "quarter4" in low
         or "term 4" in low
@@ -150,6 +151,8 @@ def infer_quarter_from_text(text):
         or re.search(r"(?<![a-z0-9])(?:q1|t1)(?![a-z0-9])", low)
     ):
         return 1
+    if "summative" in low:
+        return 4
     return None
 
 
@@ -187,6 +190,12 @@ def parse_slot_key(term_or_quarter, summative=None):
 
     if raw_s in ("remedial", "remed", "quarter4", "quarter 4", "q4", "t4", "summative", "summative assessment", "4") or (isinstance(term_or_quarter, int) and term_or_quarter == 4):
         return "remedial", "Remedial", 4, 1
+
+    if summative is None and isinstance(term_or_quarter, str):
+        inferred_slot = infer_slot_from_text(term_or_quarter)
+        if inferred_slot and inferred_slot in _CANONICAL_ASSESSMENT_SPECS:
+            spec = _CANONICAL_ASSESSMENT_SPECS[inferred_slot]
+            return inferred_slot, spec["label"], spec["term"], spec["summative"]
 
     t_num = normalize_quarter_number(term_or_quarter) or infer_quarter_from_text(term_or_quarter) or 1
     if t_num == 4:
@@ -393,13 +402,13 @@ def map_cloud_questions(raw_rows, default_hint="Examine the choices carefully an
             continue
 
         raw_opts = [opt_a, opt_b, opt_c, opt_d]
-        if ans_upper in ("A", "OPTION_A", "OPTION A", "CHOICE A", "CHOICE_A") or ans_upper.startswith(("A.", "A)", "A:")):
+        if ans_upper in ("A", "OPTION_A", "OPTION A", "CHOICE A", "CHOICE_A"):
             correct_idx = 0
-        elif ans_upper in ("B", "OPTION_B", "OPTION B", "CHOICE B", "CHOICE_B") or ans_upper.startswith(("B.", "B)", "B:")):
+        elif ans_upper in ("B", "OPTION_B", "OPTION B", "CHOICE B", "CHOICE_B"):
             correct_idx = 1
-        elif ans_upper in ("C", "OPTION_C", "OPTION C", "CHOICE C", "CHOICE_C") or ans_upper.startswith(("C.", "C)", "C:")):
+        elif ans_upper in ("C", "OPTION_C", "OPTION C", "CHOICE C", "CHOICE_C"):
             correct_idx = 2
-        elif ans_upper in ("D", "OPTION_D", "OPTION D", "CHOICE D", "CHOICE_D") or ans_upper.startswith(("D.", "D)", "D:")):
+        elif ans_upper in ("D", "OPTION_D", "OPTION D", "CHOICE D", "CHOICE_D"):
             correct_idx = 3
         else:
             matched_idx = None
@@ -415,6 +424,14 @@ def map_cloud_questions(raw_rows, default_hint="Examine the choices carefully an
                     break
             if matched_idx is not None:
                 correct_idx = matched_idx
+            elif ans_upper.startswith(("A.", "A)", "A:")) and not ans_upper.startswith("A.M"):
+                correct_idx = 0
+            elif ans_upper.startswith(("B.", "B)", "B:")):
+                correct_idx = 1
+            elif ans_upper.startswith(("C.", "C)", "C:")):
+                correct_idx = 2
+            elif ans_upper.startswith(("D.", "D)", "D:")):
+                correct_idx = 3
             elif ans_upper in ("0", "1", "2", "3"):
                 correct_idx = int(ans_upper)
             else:
@@ -740,7 +757,7 @@ class Database:
             # Check existing live students first so we don't duplicate if already restored
             existing_ids = set()
             try:
-                req = urllib.request.Request(f"{self._get_base_url()}/students", headers={"User-Agent": "Mozilla/5.0"})
+                req = urllib.request.Request(f"{self._get_base_url()}/students", headers=self._get_api_headers())
                 with _urlopen_resilient(req, timeout=8) as resp:
                     self._mark_online(resp)
                     rows = json.loads(resp.read().decode("utf-8"))
@@ -772,25 +789,31 @@ class Database:
                         remaining_replays.extend((entry.get("replay_results") or [])[idx_r:])
                         break
 
-                for g_item in (entry.get("replay_grades") or []):
-                    try:
-                        g_req = urllib.request.Request(
-                            f"{self._get_base_url()}/grades",
-                            data=json.dumps(g_item).encode("utf-8"),
-                            headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
-                            method="POST",
-                        )
-                        with _urlopen_resilient(g_req, timeout=8) as g_resp:
-                            g_resp.read()
-                    except Exception:
-                        pass
+                remaining_grades = list(entry.get("replay_grades") or [])
+                if all_replayed and remaining_grades:
+                    still_grades = []
+                    for idx_g, g_item in enumerate(remaining_grades):
+                        try:
+                            g_req = urllib.request.Request(
+                                f"{self._get_base_url()}/grades",
+                                data=json.dumps(g_item).encode("utf-8"),
+                                headers=self._get_api_headers(content_type="application/json"),
+                                method="POST",
+                            )
+                            with _urlopen_resilient(g_req, timeout=8) as g_resp:
+                                g_resp.read()
+                        except Exception:
+                            all_replayed = False
+                            still_grades.extend(remaining_grades[idx_g:])
+                            break
+                    remaining_grades = still_grades
 
                 if all_replayed:
                     self._clear_restore_wal(pk_str)
                     self.invalidate_memory_cache()
                     print(f"[DB RECOVERY] Successfully recovered interrupted profile & records for student #{pk_str}!")
                 else:
-                    self._write_restore_wal(pk_str, student_payload, replay_results=remaining_replays)
+                    self._write_restore_wal(pk_str, student_payload, replay_results=remaining_replays, replay_grades=remaining_grades)
         finally:
             self._restore_lock.release()
 
@@ -820,73 +843,75 @@ class Database:
         if not pk_id:
             return False
 
-        self._write_restore_wal(pk_id, recreate_payload, replay_results=replay_results, replay_grades=replay_grades)
+        with self._restore_lock:
+            self._write_restore_wal(pk_id, recreate_payload, replay_results=replay_results, replay_grades=replay_grades)
 
-        # Step 1: DELETE /api/students
-        try:
-            del_req = urllib.request.Request(
-                f"{self._get_base_url()}/students",
-                data=json.dumps({"id": pk_id}).encode("utf-8"),
-                headers=self._get_api_headers(content_type="application/json"),
-                method="DELETE",
-            )
-            with _urlopen_resilient(del_req, timeout=8) as del_resp:
-                self._mark_online(del_resp)
-                del_resp.read()
-                if del_resp.status not in (200, 204):
-                    self._clear_restore_wal(pk_id)
-                    return False
-                print(f"[DB RESET] Successfully cascade-deleted cloud records for student {pk_id} ({recreate_payload.get('fullName')}).")
-        except urllib.error.HTTPError as he:
-            # If 404, student was already deleted -> proceed to restore! Otherwise abort safely before deletion.
-            if he.code != 404:
-                self._clear_restore_wal(pk_id)
-                print(f"[DB RESET WARN] DELETE /students HTTP {he.code}: {he}")
-                return False
-        except Exception as e:
-            # Network failed before confirming deletion; keep WAL only if server state is uncertain, else mark offline
-            self._clear_restore_wal(pk_id)
-            self._mark_offline()
-            print(f"[DB RESET WARN] Network unavailable during cascade reset: {e}")
-            return False
-
-        # Step 2: Restore clean student profile (keep WAL intact if this fails so next online call heals it!)
-        restored = self._post_student_profile_with_retry(recreate_payload, retries=3)
-        if not restored:
-            self._mark_offline(cooldown=5.0)
-            return False
-
-        print(f"[DB RESET] Successfully restored clean student profile {pk_id} on Vercel.")
-
-        # Step 3: Replay preserved other-quarter results & manual grades if applicable
-        if replay_results:
-            for idx_r, r_item in enumerate(replay_results):
-                try:
-                    if not self._post_clean_game_result_direct(r_item, timeout=6):
-                        self._write_restore_wal(pk_id, recreate_payload, replay_results=replay_results[idx_r:])
+            # Step 1: DELETE /api/students
+            try:
+                del_req = urllib.request.Request(
+                    f"{self._get_base_url()}/students",
+                    data=json.dumps({"id": pk_id}).encode("utf-8"),
+                    headers=self._get_api_headers(content_type="application/json"),
+                    method="DELETE",
+                )
+                with _urlopen_resilient(del_req, timeout=8) as del_resp:
+                    self._mark_online(del_resp)
+                    del_resp.read()
+                    if del_resp.status not in (200, 204):
+                        self._clear_restore_wal(pk_id)
                         return False
-                except Exception as re_err:
-                    print(f"[DB RESET WARN] Interrupted while replaying preserved result: {re_err}")
-                    self._write_restore_wal(pk_id, recreate_payload, replay_results=replay_results[idx_r:])
+                    print(f"[DB RESET] Successfully cascade-deleted cloud records for student {pk_id} ({recreate_payload.get('fullName')}).")
+            except urllib.error.HTTPError as he:
+                # If 404, student was already deleted -> proceed to restore! Otherwise abort safely before deletion.
+                if he.code != 404:
+                    self._clear_restore_wal(pk_id)
+                    print(f"[DB RESET WARN] DELETE /students HTTP {he.code}: {he}")
                     return False
+            except Exception as e:
+                # Timeout or mid-request drop may have already deleted server row -> keep WAL intact for safe idempotent recovery!
+                self._mark_offline()
+                print(f"[DB RESET WARN] Network unavailable during cascade reset (WAL preserved): {e}")
+                return False
 
-        if replay_grades:
-            for g_item in replay_grades:
-                try:
-                    g_req = urllib.request.Request(
-                        f"{self._get_base_url()}/grades",
-                        data=json.dumps(g_item).encode("utf-8"),
-                        headers=self._get_api_headers(content_type="application/json"),
-                        method="POST",
-                    )
-                    with _urlopen_resilient(g_req, timeout=8) as g_resp:
-                        g_resp.read()
-                except Exception:
-                    pass
+            # Step 2: Restore clean student profile (keep WAL intact if this fails so next online call heals it!)
+            restored = self._post_student_profile_with_retry(recreate_payload, retries=3)
+            if not restored:
+                self._mark_offline(cooldown=5.0)
+                return False
 
-        self._clear_restore_wal(pk_id)
-        self.invalidate_memory_cache()
-        return True
+            print(f"[DB RESET] Successfully restored clean student profile {pk_id} on Vercel.")
+
+            # Step 3: Replay preserved other-quarter results & manual grades if applicable
+            if replay_results:
+                for idx_r, r_item in enumerate(replay_results):
+                    try:
+                        if not self._post_clean_game_result_direct(r_item, timeout=6):
+                            self._write_restore_wal(pk_id, recreate_payload, replay_results=replay_results[idx_r:], replay_grades=replay_grades)
+                            return False
+                    except Exception as re_err:
+                        print(f"[DB RESET WARN] Interrupted while replaying preserved result: {re_err}")
+                        self._write_restore_wal(pk_id, recreate_payload, replay_results=replay_results[idx_r:], replay_grades=replay_grades)
+                        return False
+
+            if replay_grades:
+                for idx_g, g_item in enumerate(replay_grades):
+                    try:
+                        g_req = urllib.request.Request(
+                            f"{self._get_base_url()}/grades",
+                            data=json.dumps(g_item).encode("utf-8"),
+                            headers=self._get_api_headers(content_type="application/json"),
+                            method="POST",
+                        )
+                        with _urlopen_resilient(g_req, timeout=8) as g_resp:
+                            g_resp.read()
+                    except Exception as ge_err:
+                        print(f"[DB RESET WARN] Interrupted while replaying preserved grade: {ge_err}")
+                        self._write_restore_wal(pk_id, recreate_payload, replay_results=[], replay_grades=replay_grades[idx_g:])
+                        return False
+
+            self._clear_restore_wal(pk_id)
+            self.invalidate_memory_cache()
+            return True
 
     # =====================================================
     # HEALTH & STUDENT ROSTER
@@ -983,6 +1008,11 @@ class Database:
                     print(f"[SECURITY PURGE] Removed unregistered local save file '{fname}' (student not in teacher's class roster).")
                     try:
                         os.remove(fpath)
+                        bak_path = f"{fpath}.bak"
+                        if os.path.exists(bak_path):
+                            os.remove(bak_path)
+                        from db.save_system import invalidate_save_cache
+                        invalidate_save_cache()
                     except Exception:
                         pass
             except Exception as e:
@@ -1123,7 +1153,7 @@ class Database:
 
         cache_dir = getattr(self, "cache_dir", os.path.join(self.data_dir, "cache"))
         cache_file = os.path.join(cache_dir, f"questions_{slot_key}.json")
-        legacy_cache_file = os.path.join(cache_dir, f"questions_q{quarter}.json")
+        legacy_cache_file = os.path.join(cache_dir, f"questions_q{term_num}.json")
 
         if not self._is_offline_fast_fail():
             try:
@@ -1295,7 +1325,8 @@ class Database:
 
     def _persist_assessment_cache_to_disk(self):
         try:
-            serializable = {str(k): int(v) for k, v in self._assessment_cache.items() if v is not None}
+            with self._file_lock:
+                serializable = {str(k): int(v) for k, v in list(self._assessment_cache.items()) if v is not None}
             if serializable:
                 self._atomic_write_json(self._assessments_cache_path(), serializable)
         except Exception:
@@ -1338,7 +1369,7 @@ class Database:
                     u_req = urllib.request.Request(
                         f"{self._get_base_url()}/units",
                         data=json.dumps(unit_payload).encode("utf-8"),
-                        headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+                        headers=self._get_api_headers(content_type="application/json"),
                         method="POST",
                     )
                     with _urlopen_resilient(u_req, timeout=8) as u_resp:
@@ -1365,7 +1396,7 @@ class Database:
                 a_req = urllib.request.Request(
                     f"{self._get_base_url()}/assessments",
                     data=json.dumps(ass_payload).encode("utf-8"),
-                    headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+                    headers=self._get_api_headers(content_type="application/json"),
                     method="POST",
                 )
                 with _urlopen_resilient(a_req, timeout=8) as a_resp:
@@ -1463,19 +1494,14 @@ class Database:
 
             return cached_disk_id if cached_disk_id is not None else self._FALLBACK_ASSESSMENT_MAP.get(term_num, 1)
         except urllib.error.HTTPError as e:
+            if e.code in (429, 500, 502, 503, 504) or e.code >= 500:
+                self._mark_offline()
             print(f"[API ERROR] Failed to fetch assessment_id: {e}")
             return cached_disk_id if cached_disk_id is not None else self._FALLBACK_ASSESSMENT_MAP.get(term_num, 1)
         except Exception as e:
             self._mark_offline()
             print(f"[API ERROR] Failed to fetch assessment_id: {e}")
             return cached_disk_id if cached_disk_id is not None else self._FALLBACK_ASSESSMENT_MAP.get(term_num, 1)
-        except urllib.error.HTTPError as e:
-            print(f"[API ERROR] Failed to fetch assessment_id: {e}")
-            return cached_disk_id if cached_disk_id is not None else self._FALLBACK_ASSESSMENT_MAP.get(q_int, 1)
-        except Exception as e:
-            self._mark_offline()
-            print(f"[API ERROR] Failed to fetch assessment_id: {e}")
-            return cached_disk_id if cached_disk_id is not None else self._FALLBACK_ASSESSMENT_MAP.get(q_int, 1)
 
     # =====================================================
     # OFFLINE SYNC QUEUE & GAME RESULT SUBMISSION
@@ -1491,6 +1517,9 @@ class Database:
         q_path = self._pending_sync_path()
         with self._file_lock:
             pending = self._read_json_file(q_path, [])
+            payload = dict(payload)
+            payload.setdefault("_qid", f"{time.time():.6f}_{id(payload)}")
+            payload["_rev"] = int(payload.get("_rev", 0)) + 1
             new_sid = payload.get("studentId") if payload.get("studentId") is not None else payload.get("student_id")
             new_q = payload.get("_quarter") or infer_quarter_from_text(payload.get("feedback"))
             new_aid = payload.get("assessmentId") or payload.get("assessment_id")
@@ -1524,6 +1553,8 @@ class Database:
                 if same_stage:
                     ex_score = int(existing.get("score") or 0)
                     if new_score > ex_score:
+                        payload["_qid"] = existing.get("_qid") or payload["_qid"]
+                        payload["_rev"] = int(existing.get("_rev", 0)) + 1
                         pending[idx] = payload
                         print(f"[OFFLINE QUEUE] Upgraded queued score ({ex_score} -> {new_score}) for student #{new_sid}.")
                     else:
@@ -1552,7 +1583,7 @@ class Database:
                         req = urllib.request.Request(
                             f"{self._get_base_url()}/grades",
                             data=json.dumps({"id": gid}).encode("utf-8"),
-                            headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/json"},
+                            headers=self._get_api_headers(content_type="application/json"),
                             method="DELETE",
                         )
                         try:
@@ -1575,6 +1606,7 @@ class Database:
                 if tid is not None and str(tid).strip():
                     records[str(tid)] = effective_ts
             self._atomic_write_json(reset_file, records)
+            self._reset_records_cache = (time.time(), dict(records))
         return effective_ts
 
     def sync_offline_results(self):
@@ -1596,13 +1628,15 @@ class Database:
             if not snapshot:
                 return 0
 
-            snapshot_len = len(snapshot)
+            # Tag snapshot identities so concurrent in-place upgrades or reset barriers are never overwritten
+            processed_sigs = set()
             remaining = []
             synced_count = 0
 
             for i, item in enumerate(snapshot):
                 if not isinstance(item, dict):
                     continue
+                item_sig = (item.get("_qid"), item.get("_rev"), item.get("_type"), item.get("studentId"), item.get("score"), item.get("_slot"), item.get("queuedAt"))
 
                 # 1. Handle FIFO offline student reset barrier BEFORE any subsequent results
                 if item.get("_type") == "reset_student":
@@ -1613,16 +1647,19 @@ class Database:
                         if str(item["studentId"]).isdigit():
                             target_ids.add(int(item["studentId"]))
 
+                    lookup_failed = False
                     if not isinstance(recreate_payload, dict) or not recreate_payload.get("id"):
                         # Try resolving student profile live before executing reset
                         try:
                             live_students = self.get_students(force_refresh=True) or []
+                            if self._is_offline_fast_fail():
+                                lookup_failed = True
                             for s in live_students:
                                 if str(s.get("id")) in target_ids or str(s.get("studentId")) in target_ids:
                                     recreate_payload = self._build_recreate_payload(s)
                                     break
                         except Exception:
-                            pass
+                            lookup_failed = True
 
                     if isinstance(recreate_payload, dict) and recreate_payload.get("id"):
                         if self._cascade_reset_student_online(recreate_payload):
@@ -1630,6 +1667,7 @@ class Database:
                             # Anchor reset timestamp slightly before server clock so subsequent FIFO posts pass filter
                             self._record_student_reset_timestamp(target_ids, ts=self._current_utc_timestamp() - 2.0)
                             synced_count += 1
+                            processed_sigs.add(item_sig)
                             print(f"[SYNC SUCCESS] Executed queued offline cloud reset for student #{recreate_payload.get('id')}.")
                             continue
                         else:
@@ -1637,15 +1675,27 @@ class Database:
                             remaining.append(item)
                             remaining.extend(snapshot[i + 1:])
                             break
+                    elif lookup_failed:
+                        # Transient network error looking up student -> keep barrier intact for retry!
+                        remaining.append(item)
+                        remaining.extend(snapshot[i + 1:])
+                        break
                     else:
                         # Unresolvable mock student -> drop barrier safely
+                        processed_sigs.add(item_sig)
                         continue
 
                 # 2. Handle queued game result submission
                 try:
+                    slot_hint = item.get("_slot") or infer_slot_from_text(item.get("feedback"))
                     q_num = item.get("_quarter") or infer_quarter_from_text(item.get("feedback"))
+                    s_num = None
+                    if slot_hint:
+                        _, _, parsed_t, parsed_s = parse_slot_key(slot_hint)
+                        q_num = q_num or parsed_t
+                        s_num = "remedial" if slot_hint == "remedial" else parsed_s
                     if q_num in (1, 2, 3, 4) and item.get("_needs_assessment_resolve"):
-                        resolved_aid = self.get_assessment_id(quarter=q_num)
+                        resolved_aid = self.get_assessment_id(quarter=q_num, summative=s_num)
                         if resolved_aid:
                             item["assessmentId"] = resolved_aid
                             item["assessment_id"] = resolved_aid
@@ -1653,6 +1703,7 @@ class Database:
 
                     if self._post_clean_game_result_direct(item, timeout=5):
                         synced_count += 1
+                        processed_sigs.add(item_sig)
                         self.invalidate_memory_cache("grades")
                         self.invalidate_memory_cache("game_results")
                         print(f"[SYNC SUCCESS] Flushed offline evaluation for student #{item.get('studentId')}")
@@ -1664,11 +1715,12 @@ class Database:
                         err_msg = e.read().decode('utf-8', errors='ignore')
                     except Exception:
                         pass
-                    is_schema_or_fk_error = ("Failed to save game result" in err_msg or "foreign key" in err_msg.lower())
+                    is_fk_error = ("foreign key" in err_msg.lower() or "violates foreign key" in err_msg.lower())
                     retry_count = item.get("_retry_count", 0) + 1
                     item["_retry_count"] = retry_count
 
-                    if (400 <= e.code < 500 and e.code != 429) or is_schema_or_fk_error or retry_count >= 3:
+                    if (400 <= e.code < 500 and e.code != 429) or is_fk_error or retry_count >= 3:
+                        processed_sigs.add(item_sig)
                         print(f"[SYNC DROP] Discarding unprocessable record (HTTP {e.code}: {err_msg}) for student #{item.get('studentId')}")
                     else:
                         remaining.append(item)
@@ -1681,11 +1733,20 @@ class Database:
                     break
 
             with self._file_lock:
-                newly_appended = []
                 current_disk = self._read_json_file(q_path, [])
-                if len(current_disk) > snapshot_len:
-                    newly_appended = current_disk[snapshot_len:]
-                merged = remaining + newly_appended
+                snapshot_sigs = {
+                    (it.get("_qid"), it.get("_rev"), it.get("_type"), it.get("studentId"), it.get("score"), it.get("_slot"), it.get("queuedAt"))
+                    for it in snapshot if isinstance(it, dict)
+                }
+                # Preserve any item newly appended OR modified in-place (higher _rev / different score) while sync ran
+                concurrent_updates = []
+                for disk_item in current_disk:
+                    if not isinstance(disk_item, dict):
+                        continue
+                    d_sig = (disk_item.get("_qid"), disk_item.get("_rev"), disk_item.get("_type"), disk_item.get("studentId"), disk_item.get("score"), disk_item.get("_slot"), disk_item.get("queuedAt"))
+                    if d_sig not in snapshot_sigs:
+                        concurrent_updates.append(disk_item)
+                merged = remaining + concurrent_updates
                 if merged:
                     try:
                         self._atomic_write_json(q_path, merged)
@@ -1832,10 +1893,11 @@ class Database:
                     er_aid = er.get("assessmentId") or er.get("assessment_id")
                     er_q = infer_quarter_from_text(er.get("feedback"))
                     er_slot = infer_slot_from_text(er.get("feedback"))
+                    slots_conflict = bool(slot_key and er_slot and slot_key != er_slot)
                     is_same_stage = (
                         (slot_key and er_slot and slot_key == er_slot)
-                        or (er_aid and ass_id and er_aid == ass_id)
-                        or (q_num is not None and er_q == q_num and not (slot_key and er_slot and slot_key != er_slot))
+                        or (not slots_conflict and er_aid and ass_id and er_aid == ass_id)
+                        or (not slots_conflict and q_num is not None and er_q == q_num)
                     )
                     if is_same_stage:
                         student_stage_matches.append(er)
@@ -1847,7 +1909,7 @@ class Database:
 
                 if student_stage_matches:
                     max_existing = max(int(m.get("score") or 0) for m in student_stage_matches)
-                    if int(score) <= max_existing and len(student_stage_matches) == 1:
+                    if int(score) <= max_existing:
                         print(f"[API INFO] Stage result (assessment {ass_id}) already recorded with score {max_existing} >= {score}. Skipping duplicate submission.")
                         return True
                     print(f"[API IMPROVEMENT] Submitting upgraded stage score ({max_existing} -> {score}) for student #{numeric_student_id}.")
@@ -1869,7 +1931,7 @@ class Database:
                     pass
 
                 # Self-heal if student PK changed or was awaiting restore
-                if "Failed to save game result" in err_body or "foreign key" in err_body.lower():
+                if "foreign key" in err_body.lower() or "Failed to save game result" in err_body:
                     self._recover_pending_restores()
                     resolved_pk = self._resolve_updated_student_pk(numeric_student_id)
                     if resolved_pk is not None:
@@ -1883,8 +1945,9 @@ class Database:
                                 return True
                         except Exception:
                             pass
-                    print(f"[API REJECTED] Unresolvable foreign key / schema rejection (HTTP {he.code}: {err_body}) for student #{numeric_student_id}.")
-                    return False
+                    if "foreign key" in err_body.lower() or (400 <= he.code < 500 and he.code != 429):
+                        print(f"[API REJECTED] Unresolvable foreign key / schema rejection (HTTP {he.code}: {err_body}) for student #{numeric_student_id}.")
+                        return False
 
                 if he.code in (429, 500, 502, 503, 504) or he.code >= 500:
                     print(f"[API TRANSIENT HTTP {he.code}] Queuing result offline...")
@@ -1905,10 +1968,17 @@ class Database:
     # STUDENT RESET & FILTERED CLOUD QUERIES
     # =====================================================
     def _get_student_reset_timestamp(self, student_id):
-        """Read recorded reset timestamp for a student from reset_records.json."""
+        """Read recorded reset timestamp for a student from reset_records.json (cached in memory to avoid N+1 disk reads)."""
         if student_id is None or str(student_id) == "":
             return None
-        records = self._read_json_file(self._reset_records_path(), {})
+        now = time.time()
+        cache_entry = getattr(self, "_reset_records_cache", None)
+        if cache_entry is not None and (now - cache_entry[0] < 2.0):
+            records = cache_entry[1]
+        else:
+            records = self._read_json_file(self._reset_records_path(), {})
+            self._reset_records_cache = (now, dict(records) if isinstance(records, dict) else {})
+            records = self._reset_records_cache[1]
         val = records.get(str(student_id))
         if val is not None:
             try:
@@ -1946,7 +2016,11 @@ class Database:
         has_restore_wal = False
         deleted_count = 0
 
-        acquired = self._sync_lock.acquire(timeout=3.0)
+        acquired = self._sync_lock.acquire(timeout=15.0)
+        if not acquired:
+            print(f"[DB RESET WARN] Could not acquire sync lock within timeout; queuing offline reset barrier safely.")
+            self._record_student_reset_timestamp(target_ids)
+            return 0
         try:
             # 1. Locate student profile (live or cached) and run crash-safe online cascade reset
             try:
@@ -2161,7 +2235,9 @@ class Database:
                         rev[int(a_id)] = int(qn)
                     elif str(q_str).isdigit():
                         rev[int(a_id)] = int(q_str)
-        for q_key, a_id in self._assessment_cache.items():
+        with self._file_lock:
+            cached_ass_items = list(self._assessment_cache.items())
+        for q_key, a_id in cached_ass_items:
             if isinstance(a_id, int) or (isinstance(a_id, str) and a_id.isdigit()):
                 try:
                     _, _, term_num, _ = parse_slot_key(str(q_key))
@@ -2447,7 +2523,9 @@ class Database:
                             for s_key, s_val in comp_summs.items():
                                 if isinstance(s_val, dict) and s_val.get("completed"):
                                     norm_key, _, _, _ = parse_slot_key(s_key, s_val.get("summative"))
-                                    student_map[s_id]["summatives"][norm_key] = s_val
+                                    prev_sm = student_map[s_id]["summatives"].get(norm_key)
+                                    if not prev_sm or int(s_val.get("score", 0)) >= int(prev_sm.get("score", -1)):
+                                        student_map[s_id]["summatives"][norm_key] = s_val
 
                         comp_qs = sdata.get("completed_quarters", {})
                         if isinstance(comp_qs, dict):
@@ -2470,20 +2548,20 @@ class Database:
 
                         q_data = sdata.get("quarter_data") or {}
                         q_name = q_data.get("quarter_name") or ""
-                        if q_name:
+                        if q_name and q_data.get("completed", False):
                             q_num = normalize_quarter_number(q_name) or infer_quarter_from_text(q_name) or 1
                             correct_dict = q_data.get("first_attempt_correct", {})
                             correct = sum(1 for v in correct_dict.values() if v)
                             total = len(correct_dict) if len(correct_dict) > 0 else 5
                             pct = (correct / total * 100.0) if total > 0 else 0.0
                             score = int(round(pct))
-                            if not student_map[s_id]["quarters"][q_num] and (q_data.get("completed", False) or correct > 0):
+                            if not student_map[s_id]["quarters"][q_num]:
                                 student_map[s_id]["quarters"][q_num] = {
                                     "score": score,
                                     "correct": correct,
                                     "total": total,
                                     "percentage": pct,
-                                    "completed": bool(q_data.get("completed", False) or correct > 0),
+                                    "completed": True,
                                 }
                     except Exception as e:
                         print(f"[SAVE ERROR] Error reading local save {fname}: {e}")
@@ -2551,18 +2629,20 @@ class Database:
                     "completed": True,
                 }
 
-            # Check for [SLOT:...] in feedback
+            # Check for [SLOT:...] in feedback (keep best score per summative slot)
             fdbk = str(res.get("feedback") or "")
             slot_match = re.search(r'\[SLOT:([^\]]+)\]', fdbk)
             if slot_match:
                 s_key = slot_match.group(1).lower().strip()
                 if s_key in student_map[st_id]["summatives"]:
-                    student_map[st_id]["summatives"][s_key] = {
-                        "score": score,
-                        "percentage": pct,
-                        "total_questions": total,
-                        "completed": True,
-                    }
+                    prev_s = student_map[st_id]["summatives"].get(s_key)
+                    if not prev_s or score >= int(prev_s.get("score", -1)):
+                        student_map[st_id]["summatives"][s_key] = {
+                            "score": score,
+                            "percentage": pct,
+                            "total_questions": total,
+                            "completed": True,
+                        }
 
         # 4. Calculate aggregate totals
         leaderboard_list = []

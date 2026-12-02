@@ -54,7 +54,7 @@ class Button:
                 self.image = None
 
     def handle_event(self, event):
-        if event.type == pygame.MOUSEBUTTONDOWN:
+        if event.type == pygame.MOUSEBUTTONDOWN and getattr(event, 'button', 1) == 1:
             if self.rect.collidepoint(event.pos):
                 if self.action:
                     self.action()

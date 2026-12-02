@@ -371,6 +371,7 @@ class TutorialScreen:
     # GESTURE & UPDATE
     # ============================================================
     def update_gesture(self, cursor_pos, fist_start_time, CLICK_HOLD_TIME, current_gesture):
+        self._has_user_cursor_input = True
         if cursor_pos != getattr(self, 'cursor_pos', None) and current_gesture in ["NO HAND", "NO HAND (GRACE)"]:
             if self.main_menu:
                 self.main_menu.mouse_active = True
@@ -412,11 +413,14 @@ class TutorialScreen:
             if hasattr(self, 'demo_practice_particles'):
                 self.demo_practice_particles.update(0.016)
 
-            # Check proactive fist hold during Demonstration Video
+            # Check proactive fist hold during Demonstration Video (coordinate with MainMenu so fist never double-fires)
             if self.fist_start_time > 0 and self.current_gesture == "FIST":
                 hold = time.time() - self.fist_start_time
                 if hold >= self.CLICK_HOLD_TIME and not getattr(self, '_fist_click_triggered', False):
                     self._fist_click_triggered = True
+                    if self.main_menu is not None:
+                        self.main_menu.click_ready = False
+                        self.main_menu.fist_start_time = 0
                     self.trigger_click(self.cursor_pos)
             else:
                 self._fist_click_triggered = False
@@ -427,6 +431,9 @@ class TutorialScreen:
             hold = time.time() - self.fist_start_time
             if hold >= self.CLICK_HOLD_TIME and not getattr(self, '_fist_click_triggered', False):
                 self._fist_click_triggered = True
+                if self.main_menu is not None:
+                    self.main_menu.click_ready = False
+                    self.main_menu.fist_start_time = 0
                 print(f"[TUTORIAL] Fist click triggered in Tutorial at {self.cursor_pos}")
                 self.trigger_click(self.cursor_pos)
         else:
@@ -528,6 +535,10 @@ class TutorialScreen:
                 vy = current_speed
                 self.player_dir = "down"
 
+        # Do not auto-dismiss Welcome Dialog on frame 1 when no hand or cursor input has occurred yet
+        if getattr(self, 'intro_dialog_open', False) and not getattr(self, '_has_user_cursor_input', False) and not self.hand_detected:
+            return
+
         # Universal Hand Gesture / Active Cursor Steering
         player_screen_x = (self.player_x - self.camera_x + TILE_SIZE / 2) * ZOOM
         player_screen_y = (self.player_y - self.camera_y + TILE_SIZE / 2) * ZOOM
@@ -540,9 +551,9 @@ class TutorialScreen:
         has_cursor_steer = max_offset > deadzone
 
         if has_cursor_steer and not has_key_input:
-            self.click_dest = None
             if getattr(self, 'intro_dialog_open', False):
                 self.intro_dialog_open = False
+            self.click_dest = None
 
             dist_factor = min(1.35, 1.0 + ((max_offset - deadzone) / 60.0) * 0.35)
             g_speed = current_speed * dist_factor
@@ -611,6 +622,30 @@ class TutorialScreen:
     # EVENT & CLICK HANDLERS
     # ============================================================
     def handle_event(self, event):
+        # Allow ESC to dismiss active intro/demo/quiz/welcome overlays before triggering Pause Menu
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            if not (hasattr(self, 'pause_menu') and self.pause_menu.is_paused):
+                if getattr(self, 'intro_anim_active', False):
+                    self.intro_anim_active = False
+                    if hasattr(self.main_menu, 'audio_manager') and self.main_menu.audio_manager:
+                        self.main_menu.audio_manager.play_sfx("click")
+                    return
+                if getattr(self, 'demo_video_active', False):
+                    self.demo_video_active = False
+                    if hasattr(self.main_menu, 'audio_manager') and self.main_menu.audio_manager:
+                        self.main_menu.audio_manager.play_sfx("click")
+                    return
+                if self.quiz_state in [1, 2, 4]:
+                    if self.quiz_state == 4:
+                        self.phase = 4
+                    self.quiz_state = 0
+                    self.quiz_attempts = 0
+                    self.eliminated_choice = None
+                    return
+                if getattr(self, 'intro_dialog_open', False):
+                    self.intro_dialog_open = False
+                    return
+
         if hasattr(self, 'pause_menu') and self.pause_menu.handle_event(event):
             return "blocked"
 
@@ -676,7 +711,6 @@ class TutorialScreen:
             is_complete_shortcut = (
                 event.key in [pygame.K_F7, pygame.K_F10]
                 or ((ctrl_pressed or shift_pressed) and event.key in [pygame.K_c, pygame.K_o])
-                or event.key in [pygame.K_c, pygame.K_o]
             )
             if is_complete_shortcut:
                 self.phase = 4
@@ -720,6 +754,7 @@ class TutorialScreen:
                     self.quiz_state = 0
                     self.quiz_attempts = 0
                     self.eliminated_choice = None
+                    self.phase = 4
             elif event.key == pygame.K_ESCAPE:
                 if self.quiz_state in [1, 2, 4]:
                     self.quiz_state = 0
@@ -832,9 +867,15 @@ class TutorialScreen:
                 self.main_menu.audio_manager.play_sfx("success")
             return
 
-        # 4. Interactive Practice Test Button inside Chapter 3
+        # 4. Interactive Practice Test Button inside Chapter 3 (matches draw_demo_chapter_practice geometry)
         if self.demo_video_chapter == 3:
-            practice_btn = pygame.Rect(vx + 60, vy + 280, 360, 60)
+            stage_x = vx + 20
+            stage_y = tab_y + tab_h + 14
+            stage_w = vw - 40
+            stage_h = vh - 180
+            screen_w = int(stage_w * 0.53)
+            screen_rect = pygame.Rect(stage_x, stage_y, screen_w, stage_h)
+            practice_btn = pygame.Rect(screen_rect.centerx - 200, screen_rect.centery - 40, 400, 64)
             if practice_btn.collidepoint(pos):
                 self.demo_practice_clicked = True
                 if hasattr(self, 'demo_practice_particles'):
@@ -870,8 +911,8 @@ class TutorialScreen:
             self.handle_demo_video_click(pos)
             return
 
-        # 1. Skip Button (Top Right)
-        skip_rect = pygame.Rect(self.width - 310, 18, 165, 36)
+        # 1. Skip Button (Top Right - matches draw() rect)
+        skip_rect = pygame.Rect(self.width - 325, 18, 180, 36)
         if skip_rect.collidepoint(pos):
             if hasattr(self.main_menu, 'audio_manager') and self.main_menu.audio_manager:
                 self.main_menu.audio_manager.play_sfx("click")
@@ -1023,6 +1064,7 @@ class TutorialScreen:
         print("[GO] Tutorial Complete! Opening Stage Select...")
         from screens.stageselect import StageSelect
         self.main_menu.current_screen = "stage_select"
+        self.main_menu.tutorial = None
         self.main_menu.stage_select = StageSelect(self.screen, self.main_menu)
         if hasattr(self.main_menu, 'audio_manager') and self.main_menu.audio_manager:
             self.main_menu.audio_manager.play_sfx("stage_enter")
@@ -1382,13 +1424,11 @@ class TutorialScreen:
             self._dim_overlay.fill((10, 15, 30, 240))
         self.screen.blit(self._dim_overlay, (0, 0))
 
-        # Floating ambient stars
+        # Floating ambient stars (zero per-frame Surface allocations for 60 FPS APU)
         for p in getattr(self, 'intro_particles', []):
-            px, py = p["x"], p["y"]
-            p_size = p["size"] + math.sin(t * 3.0 + p["phase"])
-            p_surf = pygame.Surface((int(p_size * 4), int(p_size * 4)), pygame.SRCALPHA)
-            pygame.draw.circle(p_surf, (*p["color"], 90), (int(p_size * 2), int(p_size * 2)), int(p_size))
-            self.screen.blit(p_surf, (int(px - p_size * 2), int(py - p_size * 2)))
+            px, py = int(p["x"]), int(p["y"])
+            p_size = max(1, int(p["size"] + math.sin(t * 3.0 + p["phase"])))
+            pygame.draw.circle(self.screen, p["color"], (px, py), p_size)
 
         # 2. Main Video Player Frame
         vw = min(1060, self.width - 40)
@@ -1400,10 +1440,8 @@ class TutorialScreen:
         sh_rect = pygame.Rect(vx, vy + 4, vw, vh)
         pygame.draw.rect(self.screen, (0, 0, 0, 200), sh_rect, border_radius=22)
 
-        # Video Player Body
-        v_body = pygame.Surface((vw, vh), pygame.SRCALPHA)
-        v_body.fill((15, 23, 42, 252))
-        self.screen.blit(v_body, (vx, vy))
+        # Video Player Body (cached surface)
+        self.screen.blit(self._get_rect_surf(vw, vh, (15, 23, 42, 252), radius=22), (vx, vy))
         pygame.draw.rect(self.screen, (245, 158, 11), (vx, vy, vw, vh), 3, border_radius=22)
         pygame.draw.rect(self.screen, (251, 191, 36), (vx + 3, vy + 3, vw - 6, vh - 6), 1, border_radius=19)
 
@@ -1546,15 +1584,18 @@ class TutorialScreen:
         pygame.draw.rect(self.screen, (245, 158, 11) if st_hov else (180, 83, 9), start_btn, border_radius=10)
         pygame.draw.rect(self.screen, (255, 255, 255) if st_hov else (251, 191, 36), start_btn, 2, border_radius=10)
 
-        # Fist Hold Progress on Start Button
+        # Fist Hold Progress on Start Button (reuse cached translucent bar)
         fist_fill_pct = 0.0
         if self.fist_start_time > 0 and self.current_gesture == "FIST":
             fist_fill_pct = min(1.0, (time.time() - self.fist_start_time) / self.CLICK_HOLD_TIME)
             if fist_fill_pct > 0:
                 fill_w = int(246 * fist_fill_pct)
-                f_surf = pygame.Surface((fill_w, 40), pygame.SRCALPHA)
-                f_surf.fill((255, 255, 255, 90))
-                self.screen.blit(f_surf, (vx + vw - 270, bar_y))
+                if fill_w > 0:
+                    if not hasattr(self, '_demo_start_fill_surf'):
+                        _fs = pygame.Surface((246, 40), pygame.SRCALPHA)
+                        _fs.fill((255, 255, 255, 90))
+                        self._demo_start_fill_surf = _fs.convert_alpha() if pygame.display.get_surface() else _fs
+                    self.screen.blit(self._demo_start_fill_surf, (vx + vw - 270, bar_y), (0, 0, fill_w, 40))
 
         st_label = "🚀 Begin Adventure!" if fist_fill_pct == 0 else f"Starting: {int(fist_fill_pct * 100)}%"
         st_txt = self.card_title_font.render(st_label, True, (255, 255, 255))
@@ -1586,15 +1627,21 @@ class TutorialScreen:
         pygame.draw.circle(self.screen, (56, 189, 248), (cam_lens_x, cam_lens_y), 4)
         pygame.draw.circle(self.screen, (34, 197, 94), (cam_lens_x, cam_lens_y), 2)
 
-        # Green Light Beam Cone radiating from webcam
-        cone_pts = [
-            (cam_lens_x, cam_lens_y),
-            (laptop_x - 30, laptop_y + laptop_h + 80),
-            (laptop_x + laptop_w + 30, laptop_y + laptop_h + 80)
-        ]
-        cone_surf = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
-        pygame.draw.polygon(cone_surf, (34, 197, 94, 35), cone_pts)
-        self.screen.blit(cone_surf, (0, 0))
+        # Green Light Beam Cone radiating from webcam (cached surface to avoid full-screen per-frame allocation)
+        cone_key = (cam_lens_x, cam_lens_y, laptop_x, laptop_y, laptop_w, laptop_h)
+        if getattr(self, '_demo_cone_key', None) != cone_key or getattr(self, '_demo_cone_surf', None) is None:
+            cw = laptop_w + 60
+            ch = laptop_h + 80
+            cs = pygame.Surface((cw, ch), pygame.SRCALPHA)
+            rel_pts = [
+                (cam_lens_x - (laptop_x - 30), cam_lens_y - laptop_y),
+                (0, ch),
+                (cw, ch),
+            ]
+            pygame.draw.polygon(cs, (34, 197, 94, 35), rel_pts)
+            self._demo_cone_surf = cs.convert_alpha() if pygame.display.get_surface() else cs
+            self._demo_cone_key = cone_key
+        self.screen.blit(self._demo_cone_surf, (laptop_x - 30, laptop_y))
 
         # Animated Hand Silhouette rising in the beam
         hand_bob = math.sin(t * 4.0) * 8
@@ -1705,10 +1752,10 @@ class TutorialScreen:
             fp_y = cy + (h_dy * s_i / 4.0)
             pygame.draw.circle(self.screen, (251, 191, 36), (int(fp_x), int(fp_y)), 3)
 
-        # Draw Hero Sprite walking
+        # Draw Hero Sprite walking (cached scaling)
         dir_sprites = self.player_sprites.get(cur_dir, self.player_sprites["down"])
         anim_f = int(t * 8) % len(dir_sprites)
-        h_sprite = pygame.transform.scale(dir_sprites[anim_f], (48, 48))
+        h_sprite = self._get_scaled_sprite(dir_sprites[anim_f], 48, 48)
         self.screen.blit(h_sprite, h_sprite.get_rect(center=(cx + h_dx, cy + h_dy)))
 
         # Draw Floating Open Hand Cursor leading the hero
@@ -1830,8 +1877,8 @@ class TutorialScreen:
     def draw_demo_chapter_practice(self, screen_rect, info_rect, t):
         cx, cy = screen_rect.centerx, screen_rect.centery
 
-        # Interactive Practice Test Button
-        practice_btn = pygame.Rect(cx - 160, cy - 40, 320, 64)
+        # Interactive Practice Test Button (matches handle_demo_video_click geometry)
+        practice_btn = pygame.Rect(cx - 200, cy - 40, 400, 64)
         is_hov = practice_btn.collidepoint(self.cursor_pos)
 
         # Fist Hold Progress
@@ -1844,10 +1891,13 @@ class TutorialScreen:
         pygame.draw.rect(self.screen, (251, 191, 36), practice_btn, 2, border_radius=14)
 
         if fist_hold > 0:
-            fill_w = int(320 * fist_hold)
-            f_surf = pygame.Surface((fill_w, 64), pygame.SRCALPHA)
-            f_surf.fill((255, 255, 255, 90))
-            self.screen.blit(f_surf, practice_btn.topleft)
+            fill_w = int(400 * fist_hold)
+            if fill_w > 0:
+                if not hasattr(self, '_demo_practice_fill_surf') or self._demo_practice_fill_surf.get_width() != 400:
+                    _pfs = pygame.Surface((400, 64), pygame.SRCALPHA)
+                    _pfs.fill((255, 255, 255, 90))
+                    self._demo_practice_fill_surf = _pfs.convert_alpha() if pygame.display.get_surface() else _pfs
+                self.screen.blit(self._demo_practice_fill_surf, practice_btn.topleft, (0, 0, fill_w, 64))
 
         btn_title = "🎉 SUCCESS! GESTURE MASTERED!" if self.demo_practice_clicked else ("✊ HOLD FIST HERE TO TEST!" if fist_hold == 0 else f"✊ CHARGING: {int(fist_hold * 100)}%")
         p_txt = self.card_title_font.render(btn_title, True, (255, 255, 255))
@@ -1906,9 +1956,7 @@ class TutorialScreen:
         sh_rect = pygame.Rect(x, y + 2, w, h)
         pygame.draw.rect(self.screen, (0, 0, 0, 160), sh_rect, border_radius=14)
 
-        card_surf = pygame.Surface((w, h), pygame.SRCALPHA)
-        card_surf.fill((15, 23, 42, 235))
-        self.screen.blit(card_surf, (x, y))
+        self.screen.blit(self._get_rect_surf(w, h, (15, 23, 42, 235), radius=14), (x, y))
 
         if self.hand_detected:
             if self.current_gesture == "FIST":

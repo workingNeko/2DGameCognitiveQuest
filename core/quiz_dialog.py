@@ -76,10 +76,10 @@ class RPGQuizDialog:
         b_y = self.button_y_start + index * self.spacing
         return pygame.Rect(self.btn_x + int(slide_offset), b_y, self.btn_w, self.btn_h)
 
-    def get_clicked_choice(self, cursor_pos, eliminated_choices=None):
+    def get_clicked_choice(self, cursor_pos, eliminated_choices=None, num_choices=None):
         """
-        Returns index (0..3) of choice button clicked, or None if none clicked.
-        Respects 50:50 eliminated choices.
+        Returns index (0..num_choices-1) of choice button clicked, or None if none clicked.
+        Respects 50:50 eliminated choices and actual choice count.
         """
         if cursor_pos is None or not isinstance(cursor_pos, (tuple, list)) or len(cursor_pos) < 2 or not isinstance(cursor_pos[0], (int, float)):
             return None
@@ -87,7 +87,10 @@ class RPGQuizDialog:
         if eliminated_choices is None:
             eliminated_choices = set()
 
-        for i in range(4):
+        limit = num_choices if num_choices is not None else getattr(self, "_last_num_choices", 4)
+        limit = max(0, min(4, int(limit)))
+
+        for i in range(limit):
             if i in eliminated_choices:
                 continue
             # Use base rect for hit testing to prevent flickering on slide edge
@@ -121,6 +124,7 @@ class RPGQuizDialog:
 
         if not isinstance(q_data, dict):
             q_data = {"question": str(q_data or ""), "choices": []}
+        self._last_num_choices = len(q_data.get("choices") or [])
 
         speaker_name = str(speaker_name or "")
         speaker_subtitle = str(speaker_subtitle or "")
@@ -140,6 +144,11 @@ class RPGQuizDialog:
         if not hasattr(self, '_shadow_surf') or self._shadow_surf.get_size() != (box_w, box_h):
             self._shadow_surf = pygame.Surface((box_w, box_h), pygame.SRCALPHA)
             self._shadow_surf.fill((0, 0, 0, 140))
+            if pygame.display.get_surface() is not None:
+                try:
+                    self._shadow_surf = self._shadow_surf.convert_alpha()
+                except Exception:
+                    pass
         self.screen.blit(self._shadow_surf, (box_x + 6, box_y + 8))
 
         # 3. Main Container (Midnight Slate with Dual Ornate Golden Rim)

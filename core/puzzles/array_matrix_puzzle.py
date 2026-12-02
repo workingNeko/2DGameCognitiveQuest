@@ -44,8 +44,13 @@ class ArrayMatrixPuzzle(BaseCognitivePuzzle):
         self.target_count: int = 12
         self.target_expression: str = "3 x 4 = 12"
         self.cells: List[ArrayCell] = []
-        self.grid_container_rect: pygame.Rect = pygame.Rect(340, 140, 600, 420)
-        self.submit_btn_rect: pygame.Rect = pygame.Rect(540, 580, 200, 50)
+        sw, sh = screen_size
+        gw = min(600, max(320, sw - 120))
+        gh = min(420, max(240, sh - 220))
+        gx = (sw - gw) // 2
+        gy = max(100, (sh - gh) // 2 - 20)
+        self.grid_container_rect: pygame.Rect = pygame.Rect(gx, gy, gw, gh)
+        self.submit_btn_rect: pygame.Rect = pygame.Rect((sw - 200) // 2, min(sh - 64, gy + gh + 20), 200, 50)
 
         super().__init__(config=config, state_machine=state_machine, audio_manager=audio_manager, screen_size=screen_size)
 
@@ -54,8 +59,8 @@ class ArrayMatrixPuzzle(BaseCognitivePuzzle):
         self.title = config.get("title", "Quarter 3 Solar Array Matrix")
         self.quarter = config.get("quarter", 3)
         self.cognitive_domain = config.get("cognitive_domain", "Multiplicative Reasoning")
-        self.grid_rows = int(config.get("rows", 4))
-        self.grid_cols = int(config.get("cols", 6))
+        self.grid_rows = max(1, int(config.get("rows", 4)))
+        self.grid_cols = max(1, int(config.get("cols", 6)))
         self.target_count = int(config.get("target_count", 12))
         self.target_expression = config.get("target_expression", "Activate an array of 12 cells")
         self.time_limit = float(config.get("time_limit", 100.0))

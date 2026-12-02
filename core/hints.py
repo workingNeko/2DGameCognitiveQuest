@@ -1,4 +1,5 @@
 # core/hints.py - Pedagogical Educational Hints for Cognitive Quest
+import re
 
 def get_educational_hint(quarter_id, question_text, choices=None, correct_idx=None):
     """
@@ -31,7 +32,7 @@ def get_educational_hint(quarter_id, question_text, choices=None, correct_idx=No
             return "The bottom number (denominator) is the total equal parts; the top (numerator) is shaded parts."
         if "mango" in q_lower or "share" in q_lower or "equal" in q_lower:
             return "Divide the total count evenly among the recipients to find each person's share!"
-        if "p" in q_lower or "peso" in q_lower or "coin" in q_lower or "bill" in q_lower or "change" in q_lower:
+        if "₱" in q_lower or "php" in q_lower or "peso" in q_lower or "coin" in q_lower or "bill" in q_lower or "change" in q_lower or re.search(r"\bp\s*\d", q_lower):
             return "Add the values of each coin or bill, then find the difference from the total price."
         if "meter" in q_lower or "perimeter" in q_lower or "length" in q_lower:
             return "Perimeter is the total boundary distance - add together the lengths of all outer sides."
@@ -41,10 +42,10 @@ def get_educational_hint(quarter_id, question_text, choices=None, correct_idx=No
 
     # Quarter 3: Operations (Multiplication, Division, Time)
     elif quarter_id == "quarter3":
-        if "multiply" in q_lower or "times" in q_lower or "product" in q_lower or "x" in q_lower:
-            return "Multiplication is repeated addition of equal groups: 4 x 3 means 3 + 3 + 3 + 3!"
-        if "divide" in q_lower or "quotient" in q_lower or "split" in q_lower:
+        if "divide" in q_lower or "quotient" in q_lower or "split" in q_lower or "÷" in q_lower:
             return "Think: what number multiplied by the divisor equals the starting number?"
+        if "multiply" in q_lower or "times" in q_lower or "product" in q_lower or "×" in q_lower or re.search(r"\d\s*x\s*\d", q_lower):
+            return "Multiplication is repeated addition of equal groups: 4 x 3 means 3 + 3 + 3 + 3!"
         if "clock" in q_lower or "time" in q_lower or "hour" in q_lower or "minute" in q_lower:
             return "The short hand points to the hour, and each big number on the clock represents 5 minutes."
         if "day" in q_lower or "week" in q_lower or "month" in q_lower:

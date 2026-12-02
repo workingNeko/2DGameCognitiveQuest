@@ -104,7 +104,10 @@ class MiniMap:
         self.pill_w = 124
         self.pill_h = 32
         self.pill_x = self.screen_width - self.pill_w - margin_x
-        self.pill_y = self.screen_height - self.pill_h - margin_y
+        if self.position == "top_right":
+            self.pill_y = margin_y
+        else:
+            self.pill_y = self.screen_height - self.pill_h - margin_y
         self.pill_rect = pygame.Rect(self.pill_x, self.pill_y, self.pill_w, self.pill_h)
 
     def _bake_base_map(self):

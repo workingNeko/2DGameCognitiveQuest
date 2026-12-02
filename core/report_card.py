@@ -424,6 +424,8 @@ class VictoryReportCard:
                 if callable(self.replay_callback):
                     self.replay_callback()
                 return True
+            # Consume all other keys while Victory Report Card is active so gameplay/pause behind doesn't trigger
+            return True
         return False
 
 

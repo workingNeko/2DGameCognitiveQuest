@@ -1447,13 +1447,27 @@ class StageSelect:
         return bool(val)
 
     def is_quarter_completed(self, qid):
-        """Returns True if the specified quarter/term is recorded as fully completed."""
-        from db.save_system import load_student_progress, get_completed_quarters
+        """Returns True if the specified quarter/term is recorded as fully completed.
+        Memoized per render frame (frame_counter > 0) so hot draw() loops never repeat disk/DB reads,
+        while direct calls between frames or in unit tests always observe fresh state."""
         student_id = getattr(self.main_menu, 'student_id', None)
+        fc = getattr(self, 'frame_counter', 0)
+        cache = getattr(self, '_quarter_completion_cache', None)
+        if cache is None:
+            cache = {}
+            self._quarter_completion_cache = cache
+        cache_key = (student_id, qid)
+        if fc > 0:
+            cached = cache.get(cache_key)
+            if cached is not None and cached[0] == fc:
+                return cached[1]
+
+        from db.save_system import load_student_progress, get_completed_quarters
         save_data = load_student_progress(student_id) or {}
         comp_summs = save_data.get("completed_summatives", {})
         comp_qs = get_completed_quarters(student_id) or {}
 
+        result = False
         q_map = {"quarter1": 1, "quarter2": 2, "quarter3": 3, "quarter4": 4}
         term_num = q_map.get(qid)
         if term_num in (1, 2, 3):
@@ -1465,24 +1479,32 @@ class StageSelect:
                 except Exception:
                     available = []
             if not available:
-                return False
-            # Term is completed only if ALL available uploaded summatives for this term are completed
-            has_summ_records = any(f"t{term_num}_s{s}" in comp_summs for s in range(1, 5))
-            if has_summ_records:
-                return all(self._is_dict_completed(comp_summs, f"t{term_num}_s{s}") for s in available)
-            # Legacy fallback if no summative records exist in save file
-            return bool(self._is_dict_completed(comp_qs, qid))
+                result = False
+            else:
+                # Term is completed only if ALL available uploaded summatives for this term are completed
+                has_summ_records = any(f"t{term_num}_s{s}" in comp_summs for s in range(1, 5))
+                if has_summ_records:
+                    result = all(self._is_dict_completed(comp_summs, f"t{term_num}_s{s}") for s in available)
+                else:
+                    # Legacy fallback if no summative records exist in save file
+                    result = bool(self._is_dict_completed(comp_qs, qid))
         elif qid == "quarter4":
             missed = save_data.get("missed_questions", [])
             q4_done = self._is_dict_completed(comp_qs, "quarter4") or self._is_dict_completed(comp_summs, "remedial")
             if len(missed) > 0:
-                return False  # Still has missed questions to remediate!
-            return bool(q4_done)
+                result = False  # Still has missed questions to remediate!
+            else:
+                result = bool(q4_done)
+        else:
+            result = bool(self._is_dict_completed(comp_qs, qid))
 
-        return bool(self._is_dict_completed(comp_qs, qid))
+        if fc > 0:
+            cache[cache_key] = (fc, result)
+        return result
 
     def refresh_completed_quarters(self):
         from db.save_system import get_completed_quarters
+        self._quarter_completion_cache = {}
         student_id = getattr(self.main_menu, 'student_id', None)
         self._completed_quarters = get_completed_quarters(student_id)
         self._last_cq_time = time.time()
@@ -1554,12 +1576,13 @@ class StageSelect:
                         self.locked_portal_banner_timer = 2.5
                     return False
 
-            # 3. North Corridor to Remedial Stage (Row <= 11 in cols 25-27) - Permanently blocked
+            # 3. North Corridor to Remedial Stage (Row <= 11 in cols 25-27) - Closed unless barriers_lifted cheat active
             if col in (25, 26, 27) and row <= 11:
-                if self.locked_portal_banner_timer <= 0:
-                    self.locked_portal_banner_msg = "The path to the Remedial Stage is currently closed."
-                    self.locked_portal_banner_timer = 2.5
-                return False
+                if not getattr(self, 'barriers_lifted', False):
+                    if self.locked_portal_banner_timer <= 0:
+                        self.locked_portal_banner_msg = "The path to the Remedial Stage is currently closed."
+                        self.locked_portal_banner_timer = 2.5
+                    return False
 
             for npc_col, npc_row in npc_positions:
                 if col == npc_col and row == npc_row:
@@ -1609,13 +1632,15 @@ class StageSelect:
         finally:
             self.portal_loading_done = True
 
-    def enter_quarter(self, qid, summative_num=1):
+    def enter_quarter(self, qid, summative_num=1, allow_replay=False):
         """Initiate centralized portal transition with 3-second black LOADING screen and background preload."""
         if getattr(self, 'portal_transition_active', False):
             return
 
-        # Prevent re-entry if quarter is already completed
-        if self.is_quarter_completed(qid):
+        self._quarter_completion_cache = {}
+
+        # Prevent re-entry if quarter is already completed (unless replaying explicitly via summative modal)
+        if not allow_replay and self.is_quarter_completed(qid):
             q_names = {"quarter1": "Quarter 1", "quarter2": "Quarter 2", "quarter3": "Quarter 3", "quarter4": "Quarter 4"}
             q_name = q_names.get(qid, qid.capitalize())
             self.locked_portal_banner_msg = f"{q_name} is already completed!"
@@ -1941,6 +1966,7 @@ class StageSelect:
         """Open the Assessment Selection Modal for Term 1, 2, or 3."""
         if getattr(self, 'portal_transition_active', False):
             return
+        self._quarter_completion_cache = {}
         self.summative_modal_active = True
         self.summative_modal_term = term_num
         self.summative_modal_cooldown = 0.05
@@ -2071,12 +2097,12 @@ class StageSelect:
 
         # Nudge player safely 1 tile away from portal toward plaza center so they exit trigger zone
         term = getattr(self, 'summative_modal_term', 1)
-        if term == 1:    # Left portal
-            self.player_x = max(self.player_x, self.player_x + TILE_SIZE)
-        elif term == 2:  # Up portal
-            self.player_y = max(self.player_y, self.player_y + TILE_SIZE)
-        elif term == 3:  # Right portal
-            self.player_x = min(self.player_x, self.player_x - TILE_SIZE)
+        if term == 1:    # Left portal -> nudge East
+            self.player_x = min(self.MAP_WIDTH - TILE_SIZE, self.player_x + TILE_SIZE)
+        elif term == 2:  # South portal (Term 2) -> nudge North toward plaza center
+            self.player_y = max(0, self.player_y - TILE_SIZE)
+        elif term == 3:  # Right portal -> nudge West
+            self.player_x = max(0, self.player_x - TILE_SIZE)
 
         if hasattr(self.main_menu, 'audio_manager') and self.main_menu.audio_manager:
             self.main_menu.audio_manager.play_sfx("click")
@@ -2122,7 +2148,7 @@ class StageSelect:
                 self.summative_modal_active = False
                 self.teleport_cooldown = 2.0
                 term_q = f"quarter{self.summative_modal_term}"
-                self.enter_quarter(term_q, summative_num=s_num)
+                self.enter_quarter(term_q, summative_num=s_num, allow_replay=True)
                 return True
         return True
 
@@ -2181,7 +2207,7 @@ class StageSelect:
         is_fist_charging = (
             cursor_active
             and getattr(self, 'hand_detected', False)
-            and getattr(self, 'current_gesture', "") == "CLOSED_FIST"
+            and getattr(self, 'current_gesture', "") in ("FIST", "CLOSED_FIST")
             and getattr(self, 'fist_start_time', 0) > 0
         )
         hold_pct = 0.0
@@ -2752,6 +2778,8 @@ class StageSelect:
                     self.knight_dialogue_state = 2
                     self.player_following_target = 'knight'
                     self.player_block_timer = 0
+                    if 'K' in self.npc_positions_data:
+                        self.npc_positions_data['K'] = []
                     if '1' in self.npc_positions_data:
                         self.npc_positions_data['1'] = []
                     print("[Knight] Dialog complete! Knight starts moving down to portal and player follows.")
@@ -2806,6 +2834,19 @@ class StageSelect:
             self.handle_summative_modal_click(pos)
             return
 
+        # Check Grand Finale modal interaction BEFORE underlying HUD/Back/Minimap buttons
+        if self.grand_finale_active:
+            card_w, card_h = 760, 520
+            card_x = (self.width - card_w) // 2
+            card_y = (self.height - card_h) // 2
+            btn_rect = pygame.Rect(card_x + (card_w - 320) // 2, card_y + 445, 320, 50)
+            if btn_rect.collidepoint(pos):
+                self.grand_finale_active = False
+                self.grand_finale_dismissed = True
+                if hasattr(self.main_menu, 'audio_manager') and self.main_menu.audio_manager:
+                    self.main_menu.audio_manager.play_sfx("click")
+            return
+
         # 0. Back button to Menu
         if hasattr(self, 'back_button') and self.back_button.collidepoint(pos):
             return self.return_to_main_menu()
@@ -2816,25 +2857,12 @@ class StageSelect:
                 self.main_menu.audio_manager.play_sfx("click")
             return "minimap_toggle"
 
-        # Check Grand Finale modal interaction
-        if self.grand_finale_active:
-            card_w, card_h = 760, 520
-            card_x = (self.width - card_w) // 2
-            card_y = (self.height - card_h) // 2
-            btn_rect = pygame.Rect(card_x + (card_w - 320) // 2, card_y + 445, 320, 50)
-            if btn_rect.collidepoint(pos):
-                self.grand_finale_active = False
-                self.grand_finale_dismissed = True
-                if hasattr(self.main_menu, 'audio_manager'):
-                    self.main_menu.audio_manager.play_sfx("click")
-            return
-
         from db.save_system import is_game_completed
         if is_game_completed(getattr(self.main_menu, 'student_id', None)):
-            finale_btn_rect = pygame.Rect(self.width - 170, 12, 150, 36)
+            finale_btn_rect = pygame.Rect(self.width - 180, 12, 160, 42)
             if finale_btn_rect.collidepoint(pos):
                 self.grand_finale_active = True
-                if hasattr(self.main_menu, 'audio_manager'):
+                if hasattr(self.main_menu, 'audio_manager') and self.main_menu.audio_manager:
                     self.main_menu.audio_manager.play_sfx("victory_fanfare")
                 return
 
@@ -3004,13 +3032,13 @@ class StageSelect:
         if getattr(self, 'summative_modal_active', False):
             if self.summative_modal_cooldown > 0:
                 self.summative_modal_cooldown = max(0.0, self.summative_modal_cooldown - dt)
-            if self.hand_detected and self.current_gesture == "CLOSED_FIST" and self.fist_start_time > 0:
+            if self.hand_detected and self.current_gesture in ("FIST", "CLOSED_FIST") and self.fist_start_time > 0:
                 if (time.time() - self.fist_start_time) >= self.CLICK_HOLD_TIME:
                     self.handle_summative_modal_click(self.cursor_pos)
                     self.fist_start_time = time.time() + 0.3
             return
 
-        # Update Grand Finale Confetti & Fanfare
+        # Update Grand Finale Confetti & Fanfare (pause world movement/portals while active)
         if self.grand_finale_active:
             if not self.grand_finale_fanfare_played:
                 self.grand_finale_fanfare_played = True
@@ -3035,6 +3063,7 @@ class StageSelect:
                 if p["y"] > self.height:
                     p["y"] = random.randint(-20, 0)
                     p["x"] = random.randint(0, self.width)
+            return
 
         # Update Area Title animation elapsed time
         if self.title_active:
@@ -4513,8 +4542,8 @@ class StageSelect:
             by = 62
             self.screen.blit(self._cached_banner_surf, (bx, by))
 
-        # Reopen Grand Finale Button if all 4 completed (Enlarged for Grade 2)
-        if (num_cleared == 4) and not self.grand_finale_active:
+        # Reopen Grand Finale Button if all 3 terms completed (matches is_game_completed hitbox)
+        if (num_cleared >= 3) and not self.grand_finale_active:
             btn_r = pygame.Rect(self.width - 180, 12, 160, 42)
             hov = btn_r.collidepoint(self.cursor_pos)
             bg = (245, 158, 11) if hov else (217, 119, 6)
@@ -4648,17 +4677,17 @@ class StageSelect:
     # DRAW DIALOGUE BOX (Authentic GBA Pokemon Emerald Style)
     # ============================================================
     def draw_dialogue_box(self):
-        if self.oldman_dialogue_state == 1:
+        if self.oldman_dialogue_state == 1 and 0 <= self.oldman_dialogue_index < len(self.dialogue_lines):
             speaker, text = self.dialogue_lines[self.oldman_dialogue_index]
-        elif self.skeleton_dialogue_state == 1:
+        elif self.skeleton_dialogue_state == 1 and 0 <= self.skeleton_dialogue_index < len(self.skeleton_dialogue_lines):
             speaker, text = self.skeleton_dialogue_lines[self.skeleton_dialogue_index]
-        elif self.knight_dialogue_state == 1:
+        elif self.knight_dialogue_state == 1 and 0 <= self.knight_dialogue_index < len(self.knight_dialogue_lines):
             speaker, text = self.knight_dialogue_lines[self.knight_dialogue_index]
-        elif self.bromen_dialogue_state == 1:
+        elif self.bromen_dialogue_state == 1 and 0 <= self.bromen_dialogue_index < len(self.bromen_dialogue_lines):
             speaker, text = self.bromen_dialogue_lines[self.bromen_dialogue_index]
         elif self.interactable_dialogue_state == 1 and self.active_interactable:
             lines = self.active_interactable.get("dialogue", [])
-            if self.interactable_dialogue_index < len(lines):
+            if 0 <= self.interactable_dialogue_index < len(lines):
                 speaker, text = lines[self.interactable_dialogue_index]
             else:
                 return
@@ -4793,7 +4822,7 @@ class StageSelect:
             is_unlock_shortcut = (
                 event.key in [pygame.K_u, pygame.K_F7, pygame.K_F8, pygame.K_F9, pygame.K_F10]
                 or ((ctrl_pressed or shift_pressed) and event.key in [pygame.K_b, pygame.K_c, pygame.K_o])
-                or (not getattr(self, 'active_dialogue_key', None) and event.key in [pygame.K_c, pygame.K_o, pygame.K_u])
+                or (not getattr(self, 'dialogue_active_key', None) and event.key == pygame.K_u)
             )
 
             if is_unlock_shortcut:

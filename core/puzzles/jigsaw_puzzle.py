@@ -72,18 +72,21 @@ class JigsawPuzzle(BaseCognitivePuzzle):
         self.title = config.get("title", "Quarter 1 Geometric Jigsaw")
         self.quarter = config.get("quarter", 1)
         self.cognitive_domain = config.get("cognitive_domain", "Spatial Reasoning")
-        self.rows = int(config.get("rows", 2))
-        self.cols = int(config.get("cols", 3))
+        self.rows = max(1, int(config.get("rows", 2)))
+        self.cols = max(1, int(config.get("cols", 3)))
         self.snap_tolerance = int(config.get("snap_tolerance", 35))
         self.time_limit = float(config.get("time_limit", 90.0))
 
-        board_w = int(config.get("board_width", 480))
-        board_h = int(config.get("board_height", 360))
-        board_x = (self.screen_width // 2) - board_w - 40
-        board_y = (self.screen_height // 2) - (board_h // 2) + 20
+        max_panel_w = max(160, (self.screen_width - 100) // 2)
+        max_panel_h = max(160, self.screen_height - 160)
+        board_w = min(int(config.get("board_width", 480)), max_panel_w)
+        board_h = min(int(config.get("board_height", 360)), max_panel_h)
+        gap = 20 if self.screen_width < 1100 else 40
+        board_x = max(20, (self.screen_width // 2) - board_w - gap)
+        board_y = max(90, (self.screen_height // 2) - (board_h // 2) + 20)
         self.board_rect = pygame.Rect(board_x, board_y, board_w, board_h)
 
-        tray_x = (self.screen_width // 2) + 40
+        tray_x = min(self.screen_width - board_w - 20, (self.screen_width // 2) + gap)
         tray_y = board_y
         self.tray_rect = pygame.Rect(tray_x, tray_y, board_w, board_h)
 
@@ -91,7 +94,12 @@ class JigsawPuzzle(BaseCognitivePuzzle):
         image_path = config.get("image_path")
         resolved_img = resolve_path(image_path) if image_path else None
         if resolved_img and os.path.exists(resolved_img):
-            loaded = pygame.image.load(resolved_img).convert_alpha()
+            loaded = pygame.image.load(resolved_img)
+            if pygame.display.get_surface() is not None:
+                try:
+                    loaded = loaded.convert_alpha()
+                except Exception:
+                    pass
             self.source_image = pygame.transform.smoothscale(loaded, (board_w, board_h))
         else:
             # Procedural fallback pattern (geometric gradients)
@@ -103,6 +111,12 @@ class JigsawPuzzle(BaseCognitivePuzzle):
 
         self._slice_and_shuffle_pieces()
 
+    def close(self, completed: bool = False) -> None:
+        if self.dragged_piece is not None:
+            self.dragged_piece.is_dragging = False
+            self.dragged_piece = None
+        super().close(completed=completed)
+
     def _slice_and_shuffle_pieces(self) -> None:
         """Slices source surface into grid pieces and places unsnapped pieces in tray."""
         self.pieces.clear()
@@ -110,8 +124,8 @@ class JigsawPuzzle(BaseCognitivePuzzle):
         self.is_completed = False
         self.mistakes = 0
 
-        piece_w = self.board_rect.width // self.cols
-        piece_h = self.board_rect.height // self.rows
+        piece_w = max(1, self.board_rect.width // self.cols)
+        piece_h = max(1, self.board_rect.height // self.rows)
 
         piece_idx = 0
         for r in range(self.rows):
@@ -135,10 +149,14 @@ class JigsawPuzzle(BaseCognitivePuzzle):
                 self.pieces.append(piece)
                 piece_idx += 1
 
-        # Scatter pieces into the tray area
+        # Scatter pieces safely into the tray area (handles 1-row or 1-col grids without ValueError)
+        min_x = self.tray_rect.x + 10
+        max_x = self.tray_rect.right - piece_w - 10
+        min_y = self.tray_rect.y + 10
+        max_y = self.tray_rect.bottom - piece_h - 10
         for p in self.pieces:
-            rand_x = random.randint(self.tray_rect.x + 10, self.tray_rect.right - piece_w - 10)
-            rand_y = random.randint(self.tray_rect.y + 10, self.tray_rect.bottom - piece_h - 10)
+            rand_x = random.randint(min_x, max_x) if max_x >= min_x else self.tray_rect.x
+            rand_y = random.randint(min_y, max_y) if max_y >= min_y else self.tray_rect.y
             p.current_rect.topleft = (rand_x, rand_y)
             p.is_snapped = False
 

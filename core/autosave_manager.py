@@ -87,7 +87,7 @@ class AutosaveManager:
             return None
 
         screen = getattr(mm, 'current_screen', '')
-        if screen == 'stage_select' and getattr(mm, 'stage_select', None):
+        if screen in ('stage_select', 'stageselect') and getattr(mm, 'stage_select', None):
             ss = mm.stage_select
             return (
                 'ss',
@@ -198,6 +198,7 @@ class AutosaveManager:
         badge_y = 62
 
         # In StageSelect or MainMenu, align under pause button / upper-right
+        self._badge_draw_surf.fill((0, 0, 0, 0))
         self._badge_draw_surf.blit(self._badge_base_surf, (0, 0))
         self._badge_draw_surf.set_alpha(alpha)
         surface.blit(self._badge_draw_surf, (badge_x, badge_y))

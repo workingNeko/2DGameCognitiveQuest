@@ -97,10 +97,22 @@ def allocate_dynamic_stations(
     if forbidden_tiles is None:
         forbidden_tiles = set()
     else:
-        forbidden_tiles = set(forbidden_tiles)
+        forbidden_tiles = {
+            (int(t[0]), int(t[1]))
+            for t in forbidden_tiles
+            if isinstance(t, (tuple, list)) and len(t) == 2
+        }
 
     if walkable_chars is None:
         walkable_chars = {"G", "#", "1", "2", "3", "4", "5", "6", "7", "8", "9", "P", "B", "r", "l", "u", "d"}
+
+    # Normalize existing station keys and coordinates (handles JSON list coords and string keys)
+    norm_stations = {}
+    for k, pos in res_stations.items():
+        if isinstance(pos, (tuple, list)) and len(pos) == 2:
+            norm_k = int(k) if isinstance(k, str) and k.isdigit() else k
+            norm_stations[norm_k] = (int(pos[0]), int(pos[1]))
+    res_stations = norm_stations
 
     # Avoid occupied station tiles
     occupied_tiles = set(res_stations.values()) | forbidden_tiles
@@ -138,9 +150,9 @@ def allocate_dynamic_stations(
     if not candidates:
         return list(res_stations.values()) if was_list else res_stations
 
-    # Reachability validation: candidates must be reachable from existing stations/player
+    # Reachability validation: candidates MUST be reachable from existing stations/player
     # to avoid placing stations across unbuilt bridges or on isolated islands.
-    initial_positions = [pos for pos in res_stations.values() if isinstance(pos, (tuple, list)) and len(pos) == 2]
+    initial_positions = [pos for pos in res_stations.values() if isinstance(pos, tuple) and len(pos) == 2]
     if initial_positions:
         import collections
         reachable = set(initial_positions)
@@ -154,14 +166,15 @@ def allocate_dynamic_stations(
                         if game_map[ny][nx] in walkable_chars:
                             reachable.add((nx, ny))
                             queue.append((nx, ny))
-        reachable_candidates = [c for c in candidates if c in reachable]
-        if reachable_candidates:
-            candidates = reachable_candidates
+        candidates = [c for c in candidates if c in reachable]
+
+    if not candidates:
+        return list(res_stations.values()) if was_list else res_stations
 
     # 2. Assign extra stations using deterministic spatial dispersion
     num_to_add = needed_count - len(res_stations)
-    existing_ids = sorted(res_stations.keys())
-    next_id = (max(existing_ids) + 1) if existing_ids else 1
+    int_ids = [int(k) for k in res_stations.keys() if isinstance(k, int) or (isinstance(k, str) and k.isdigit())]
+    next_id = (max(int_ids) + 1) if int_ids else 1
 
     current_station_positions = list(res_stations.values())
 

@@ -44,8 +44,11 @@ class LockboxPuzzle(BaseCognitivePuzzle):
         self.clue_expression: str = "2x + 4 = 14  -->  x = ?"
         self.keys: List[KeyItem] = []
         self.selected_key: Optional[KeyItem] = None
-        self.chest_rect: pygame.Rect = pygame.Rect(440, 160, 400, 240)
-        self.unlock_btn_rect: pygame.Rect = pygame.Rect(540, 580, 200, 50)
+        sw, sh = screen_size
+        chest_w = min(400, max(280, sw - 120))
+        chest_h = min(240, max(160, int(sh * 0.32)))
+        self.chest_rect: pygame.Rect = pygame.Rect((sw - chest_w) // 2, max(110, int(sh * 0.2)), chest_w, chest_h)
+        self.unlock_btn_rect: pygame.Rect = pygame.Rect((sw - 200) // 2, min(sh - 64, int(sh * 0.82)), 200, 50)
 
         super().__init__(config=config, state_machine=state_machine, audio_manager=audio_manager, screen_size=screen_size)
 

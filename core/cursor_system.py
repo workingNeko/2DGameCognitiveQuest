@@ -496,4 +496,7 @@ class _LazyGameCursorProxy:
     def __getattr__(self, name):
         return getattr(get_game_cursor(), name)
 
+    def __setattr__(self, name, value):
+        setattr(get_game_cursor(), name, value)
+
 game_cursor = _LazyGameCursorProxy()
