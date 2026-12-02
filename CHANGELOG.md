@@ -4,6 +4,18 @@ All notable **Changes & Improvements** and **Bug Fixes** for each version of **C
 
 ---
 
+## [v2.5.5] — 2026-12-02
+### Changes & Improvements
+- **Offline Sync Recovery & Deduplication**: Added automatic student PK re-resolution on foreign-key errors during `Database.sync_offline_results()` without mutating snapshot signatures, and eliminated duplicate `_qid` entries when queued scores are upgraded in place.
+- **Main-Thread UI Sync & Reuse**: Deferred `StudentSelect` cloud sync list sorting and menu button rebuilding to `StudentSelect.update()` on the main thread, reused cached `get_ui_font()` inside `Quarter4.draw_key_award_animation()`, and wired `UIStateMachine` to honor `is_world_paused` and `should_dim_world` handler attributes.
+
+### Bug Fixes
+- **Summative 1 -> 2 Sequential Unlock & Save Integrity**: Preserved Summative 1 completion across cloud PK resets and background uploads across Terms 1–3, normalized `/` vs `\` async save queue cancellation keys on Windows, guarded `get_save_path()` `None` returns, restored `tutorial_completed` per student on load, and stopped overwriting guardian NPC coordinates when resuming Quarters 2–4.
+- **Quarter 3 & Quarter 4 Progression / Drag Fixes**: Prevented completing the final station in Q3 from re-locking an already-solved Fraction Match portal, fixed Q4 Station 5 permanently showing unanswered when Station 6 is absent, synced Q4 `station_npcs["answered"]` for the Pathfinder Guide, and prioritized unplaced puzzle piece dragging over click-to-place on `MOUSEBUTTONDOWN`.
+- **StageSelect, HUD & Memory Cleanup**: Fixed `StageSelect` summative modal fist-hold cooldown (`summative_modal_cooldown`), allowed `barriers_lifted` dev cheat to enter Q4 portal, fixed Q2/Q3 out-of-order HUD/minimap counts, fixed `DevCheatManager` headless `.convert_alpha()` and `reset_progress()` integer `progress`, and cleared Q2–Q4 foreground map surfaces (`_fg_walls_surface`, `_fg_trees_surface`) in `cleanup()`.
+
+---
+
 ## [v2.5.4] — 2026-12-02
 ### Changes & Improvements
 - **AMD A4-6300 Puzzle 60 FPS Optimization (3.9×–5.0× Faster Puzzle Rendering)**: Eliminated puzzle lag on dual-core school lab APUs (`1MB L2 / 0MB L3`) by capturing a single dimmed `.convert()` frozen world backdrop snapshot when any puzzle opens, skipping 100% of background map/NPC/HUD redraws and eliminating double full-screen `3.68 MB` software alpha blends across Quarters 1–4.

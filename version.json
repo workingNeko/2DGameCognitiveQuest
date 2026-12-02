@@ -1,7 +1,7 @@
 {
-  "version": "2.5.4",
-  "name": "Cognitive Maze v2.5.4 - AMD A4-6300 Puzzle 60 FPS Optimization & Reliability Overhaul",
-  "notes": "Version 2.5.4: Eliminates puzzle frame drops on AMD A4-6300 Dual-Core APUs (cutting puzzle render times by 62%-80% via single-pass frozen opaque world backdrop snapshots, pre-baked puzzle modal/slot/card surfaces, .convert_alpha() surface format alignment, zero per-frame Surface allocations while dragging, and 3ms camera-thread CPU slices); fixes SafeFont cached text transparency preservation; ships comprehensive 4-wave reliability & bug-fix overhaul across database/cloud sync, core UI/audio/auto-updater, menus/hub/tutorial, and Quarters 1-4.",
-  "download_url": "https://github.com/workingNeko/2DGameCognitiveQuest/releases/tag/v2.5.4",
+  "version": "2.5.5",
+  "name": "Cognitive Maze v2.5.5 - Summative Unlock, Save Integrity & Bug-Fix Release",
+  "notes": "Version 2.5.5: Fixes Term 1-3 Summative 1 completion unlocking Summative 2 cleanly across cloud/local sync and PK resets; recovers offline queue FK errors via updated student PK lookup and prevents duplicate upgraded entries; fixes Windows async autosave cancellation, tutorial flag leakage across student switches, and guardian NPC displacement on resume; fixes Q3 early Fraction Match re-locking, Q4 Station 5 icon state, Q4 key/addition puzzle mouse drag priority, StageSelect modal fist cooldown, StudentSelect main-thread UI updates, and Q2-Q4 foreground surface cleanup.",
+  "download_url": "https://github.com/workingNeko/2DGameCognitiveQuest/releases/tag/v2.5.5",
   "date": "2026-12-02"
 }
