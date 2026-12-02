@@ -5174,7 +5174,15 @@ class Quarter2:
     def draw_character_completion_status_hud(self):
         """Draws character question completion status card at top-left of the game interface."""
         tot_st = getattr(self, 'active_station_count', len(self.quiz_questions))
-        completed = min(tot_st, max(0, self.quiz_station_index - 1) if self.quiz_state < 6 else tot_st)
+        if getattr(self, 'station_npc_info', None):
+            completed = sum(
+                1 for sid, info in self.station_npc_info.items()
+                if sid <= tot_st and info.get("cleared", False)
+            )
+            if self.quiz_state >= 6:
+                completed = tot_st
+        else:
+            completed = min(tot_st, max(0, self.quiz_station_index - 1) if self.quiz_state < 6 else tot_st)
         is_all_done = (completed >= tot_st and tot_st > 0) or (self.quiz_state >= 6)
 
         card_w, card_h = 240, 58
@@ -5942,7 +5950,7 @@ class Quarter2:
     # ============================================================
     def cleanup(self):
         self._bg_map_surface = None
-        self._fg_obstacles_surface = None
+        self._fg_walls_surface = None
         self._puzzle_backdrop_surf = None
         self._currency_panel_surf = None
         if hasattr(self, '_currency_btn_cache'):

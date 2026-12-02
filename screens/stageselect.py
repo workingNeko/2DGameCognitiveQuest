@@ -1647,8 +1647,8 @@ class StageSelect:
             self.locked_portal_banner_timer = 2.0
             return
 
-        # Remedial Stage (quarter4) is disabled
-        if qid == "quarter4":
+        # Remedial Stage (quarter4) is closed for normal progression unless dev barriers are lifted
+        if qid == "quarter4" and not getattr(self, 'barriers_lifted', False):
             self.locked_portal_banner_msg = "The Remedial Stage is currently closed."
             self.locked_portal_banner_timer = 2.0
             return
@@ -3032,10 +3032,10 @@ class StageSelect:
         if getattr(self, 'summative_modal_active', False):
             if self.summative_modal_cooldown > 0:
                 self.summative_modal_cooldown = max(0.0, self.summative_modal_cooldown - dt)
-            if self.hand_detected and self.current_gesture in ("FIST", "CLOSED_FIST") and self.fist_start_time > 0:
+            elif self.hand_detected and self.current_gesture in ("FIST", "CLOSED_FIST") and self.fist_start_time > 0:
                 if (time.time() - self.fist_start_time) >= self.CLICK_HOLD_TIME:
                     self.handle_summative_modal_click(self.cursor_pos)
-                    self.fist_start_time = time.time() + 0.3
+                    self.summative_modal_cooldown = 0.3
             return
 
         # Update Grand Finale Confetti & Fanfare (pause world movement/portals while active)

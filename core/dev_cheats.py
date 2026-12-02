@@ -62,7 +62,8 @@ class DevCheatManager:
         pygame.draw.rect(self.toast_panel_surf, (15, 23, 42, 235), (0, 0, panel_w, panel_h), border_radius=8)
         pygame.draw.rect(self.toast_panel_surf, (250, 204, 21), (0, 0, panel_w, panel_h), 2, border_radius=8)
         self.toast_panel_surf.blit(txt_surf, (pad_x, pad_y))
-        self.toast_panel_surf = self.toast_panel_surf.convert_alpha()
+        if pygame.display.get_surface() is not None:
+            self.toast_panel_surf = self.toast_panel_surf.convert_alpha()
 
         scr_w = main_menu.w if hasattr(main_menu, 'w') else 1280
         self.toast_panel_pos = ((scr_w - panel_w) // 2, 22)
@@ -228,7 +229,7 @@ class DevCheatManager:
             st["completed_quarters"] = {}
             st["quarter_grades"] = {}
             st["scores"] = {}
-            st["progress"] = {}
+            st["progress"] = 0
             from db.save_system import save_student_progress
             save_student_progress(main_menu)
 

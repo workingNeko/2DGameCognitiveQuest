@@ -2247,6 +2247,9 @@ class Quarter3:
             self.quiz_state = 0
             print(f"[OK] Next active Quiz Station: {self.quiz_station_index}")
         else:
+            if getattr(self, 'fraction_match_solved', False):
+                self.complete_fraction_match_trial()
+                return
             self.quiz_station_index = tot_st + 1
             self.current_question_index = tot_st
             self.guardian_skeleton_state = 1
@@ -3677,8 +3680,9 @@ class Quarter3:
         if hasattr(self, 'minimap') and not modal_open:
             markers = []
             if hasattr(self, 'quiz_stations'):
+                ans_set = getattr(self, 'answered_stations', set())
                 for num, pos in self.quiz_stations.items():
-                    cleared = num < self.quiz_station_index or getattr(self, 'quiz_state', 0) >= 6
+                    cleared = (num in ans_set) or getattr(self, 'quiz_state', 0) >= 6
                     status = "completed" if cleared else ("active" if num == self.quiz_station_index else "upcoming")
                     markers.append({
                         "x": pos[0] * TILE_SIZE + TILE_SIZE // 2,
@@ -6729,7 +6733,7 @@ class Quarter3:
     # ============================================================
     def cleanup(self):
         self._bg_map_surface = None
-        self._fg_obstacles_surface = None
+        self._fg_trees_surface = None
         self._puzzle_backdrop_surf = None
         self._fraction_match_panel_surf = None
         self._fraction_match_dim_overlay = None

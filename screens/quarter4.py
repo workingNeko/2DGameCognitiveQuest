@@ -1693,6 +1693,31 @@ class Quarter4:
     # ============================================================
     # TRIGGER CLICK
     # ============================================================
+    def _mark_station_answered(self, sid):
+        self.answered_stations.add(sid)
+        if sid in getattr(self, 'station_npcs', {}):
+            self.station_npcs[sid]["answered"] = True
+
+    def _try_start_puzzle_drag(self, pos):
+        if getattr(self, 'key_puzzle_solved', False) or getattr(self, 'emblem_puzzle_solved', False):
+            return False
+        if getattr(self, 'is_map12', False):
+            if not getattr(self, 'addition_is_correct', False):
+                for piece in reversed(getattr(self, 'addition_pieces', [])):
+                    if not piece.get("is_placed", False) and pygame.Rect(piece["x"], piece["y"], piece["w"], piece["h"]).collidepoint(pos):
+                        self.dragged_addition_piece = piece
+                        self.drag_offset_x = piece["x"] - pos[0]
+                        self.drag_offset_y = piece["y"] - pos[1]
+                        return True
+        else:
+            for piece in getattr(self, 'key_puzzle_pieces', []):
+                if not piece.get("is_placed", False) and pygame.Rect(piece["x"], piece["y"], 48, 92).collidepoint(pos):
+                    self.dragged_key = piece
+                    self.drag_offset_x = piece["x"] - pos[0]
+                    self.drag_offset_y = piece["y"] - pos[1]
+                    return True
+        return False
+
     def trigger_click(self, pos):
         self.sync_ui_state()
         from core.state_machine import State
@@ -1894,7 +1919,7 @@ class Quarter4:
                     self.eliminated_choices.clear()
                     self.current_correct_phrase = random.choice(self.correct_phrases)
                     self.quiz_state = 3
-                    self.answered_stations.add(self.quiz_station_index)
+                    self._mark_station_answered(self.quiz_station_index)
                     if hasattr(self.main_menu, 'audio_manager'):
                         self.main_menu.audio_manager.play_sfx("correct")
                         self.main_menu.audio_manager.play_sfx("star_chime")
@@ -1951,7 +1976,7 @@ class Quarter4:
             if hit:
                 self.speed_boost_timer = 3.0
                 self.quiz_state = 0
-                self.answered_stations.add(self.quiz_station_index)
+                self._mark_station_answered(self.quiz_station_index)
                 self.trigger_award_animation(self.quiz_station_index)
                 self._advance_to_next_unanswered_station()
                 save_student_progress(self.main_menu)
@@ -1976,7 +2001,7 @@ class Quarter4:
                 self.eliminated_choices.clear()
                 self.station_attempts[self.quiz_station_index] = 0
                 self.quiz_state = 0
-                self.answered_stations.add(self.quiz_station_index)
+                self._mark_station_answered(self.quiz_station_index)
                 self.trigger_award_animation(self.quiz_station_index)
                 self._advance_to_next_unanswered_station()
                 save_student_progress(self.main_menu)
@@ -3181,8 +3206,6 @@ class Quarter4:
         if hasattr(self, 'quiz_stations') and hasattr(self, 'station_npcs'):
             for num, pos in self.quiz_stations.items():
                 is_answered = num in self.answered_stations
-                if num == 5 and (6 not in self.quiz_stations):
-                    is_answered = (5 in self.answered_stations) and (6 in self.answered_stations)
 
                 if num in self.station_npcs:
                     data = self.station_npcs[num]
@@ -3242,8 +3265,6 @@ class Quarter4:
         if hasattr(self, 'quiz_stations') and hasattr(self, 'station_npcs'):
             for num, pos in self.quiz_stations.items():
                 is_answered = num in self.answered_stations
-                if num == 5 and (6 not in self.quiz_stations):
-                    is_answered = (5 in self.answered_stations) and (6 in self.answered_stations)
 
                 if num in self.station_npcs:
                     data = self.station_npcs[num]
@@ -3886,26 +3907,8 @@ class Quarter4:
         if self.state_machine.current_state == State.CognitivePuzzle:
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 self.cursor_pos = event.pos
-                self.trigger_click(event.pos)
-                if not (getattr(self, 'key_puzzle_solved', False) or getattr(self, 'emblem_puzzle_solved', False)):
-                    if getattr(self, 'is_map12', False):
-                        if not getattr(self, 'addition_is_correct', False):
-                            for piece in reversed(getattr(self, 'addition_pieces', [])):
-                                piece_rect = pygame.Rect(piece["x"], piece["y"], piece["w"], piece["h"])
-                                if piece_rect.collidepoint(event.pos):
-                                    self.dragged_addition_piece = piece
-                                    self.drag_offset_x = piece["x"] - event.pos[0]
-                                    self.drag_offset_y = piece["y"] - event.pos[1]
-                                    break
-                    else:
-                        for piece in getattr(self, 'key_puzzle_pieces', []):
-                            if not piece.get("is_placed", False):
-                                piece_rect = pygame.Rect(piece["x"], piece["y"], 48, 92)
-                                if piece_rect.collidepoint(event.pos):
-                                    self.dragged_key = piece
-                                    self.drag_offset_x = piece["x"] - event.pos[0]
-                                    self.drag_offset_y = piece["y"] - event.pos[1]
-                                    break
+                if not self._try_start_puzzle_drag(event.pos):
+                    self.trigger_click(event.pos)
                 return "handled"
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                 if getattr(self, 'is_map12', False) and getattr(self, 'dragged_addition_piece', None):
@@ -4021,7 +4024,7 @@ class Quarter4:
                     self.eliminated_choices.clear()
                     self.station_attempts[self.quiz_station_index] = 0
                     self.quiz_state = 0
-                    self.answered_stations.add(self.quiz_station_index)
+                    self._mark_station_answered(self.quiz_station_index)
                     self.trigger_award_animation(self.quiz_station_index)
                     self._advance_to_next_unanswered_station()
                     save_student_progress(self.main_menu)
@@ -4060,27 +4063,9 @@ class Quarter4:
                 
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             self.cursor_pos = event.pos
-            self.trigger_click(event.pos)
-            
-            if (getattr(self, 'key_puzzle_active', False) or getattr(self, 'emblem_puzzle_active', False)) and not (getattr(self, 'key_puzzle_solved', False) or getattr(self, 'emblem_puzzle_solved', False)):
-                if getattr(self, 'is_map12', False):
-                    if not getattr(self, 'addition_is_correct', False):
-                        for piece in reversed(getattr(self, 'addition_pieces', [])):
-                            piece_rect = pygame.Rect(piece["x"], piece["y"], piece["w"], piece["h"])
-                            if piece_rect.collidepoint(event.pos):
-                                self.dragged_addition_piece = piece
-                                self.drag_offset_x = piece["x"] - event.pos[0]
-                                self.drag_offset_y = piece["y"] - event.pos[1]
-                                break
-                else:
-                    for piece in getattr(self, 'key_puzzle_pieces', []):
-                        if not piece.get("is_placed", False):
-                            piece_rect = pygame.Rect(piece["x"], piece["y"], 48, 92)
-                            if piece_rect.collidepoint(event.pos):
-                                self.dragged_key = piece
-                                self.drag_offset_x = piece["x"] - event.pos[0]
-                                self.drag_offset_y = piece["y"] - event.pos[1]
-                                break
+            puzzle_active = getattr(self, 'key_puzzle_active', False) or getattr(self, 'emblem_puzzle_active', False)
+            if not (puzzle_active and self._try_start_puzzle_drag(event.pos)):
+                self.trigger_click(event.pos)
                             
         elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
             if getattr(self, 'is_map12', False) and getattr(self, 'dragged_addition_piece', None):
@@ -4549,7 +4534,7 @@ class Quarter4:
         # Draw Banner Pill during initial reveal (Phase 1)
         if elapsed <= 0.5:
             banner_alpha = 255 if elapsed <= 0.4 else int(255 * (1.0 - (elapsed - 0.4) / 0.1))
-            award_font = pygame.font.SysFont("Comic Sans MS", 18, bold=True)
+            award_font = self.get_ui_font(18, bold=True)
             text_surf = award_font.render(banner_text, True, (255, 215, 0))
             
             bw = text_surf.get_width() + 24
@@ -5784,7 +5769,7 @@ class Quarter4:
     # ============================================================
     def cleanup(self):
         self._bg_map_surface = None
-        self._fg_obstacles_surface = None
+        self._fg_trees_surface = None
         self._puzzle_backdrop_surf = None
         self._key_panel_surf = None
         self._add_panel_surf = None

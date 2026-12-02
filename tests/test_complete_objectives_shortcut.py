@@ -133,7 +133,7 @@ def test_quarter4_complete_objectives_shortcut():
     assert len(q4.answered_stations) >= 6
     assert q4.key_puzzle_solved is False  # Ready to talk/take trial
     assert q4.bromen_dialogue_state == 2  # Bromen dialogue active!
-    assert q4.raft_state == "ready_to_sail"
+    assert q4.raft_state != "ready_to_sail"
 
     # Tier 2: Second press of Ctrl+C solves the Key Lock puzzle & unlocks Exit Portal
     event_ctrl_c2 = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_c, mod=pygame.KMOD_CTRL)
@@ -141,6 +141,7 @@ def test_quarter4_complete_objectives_shortcut():
     assert res2 == "shortcut_complete"
     assert q4.key_puzzle_solved is True
     assert q4.emblem_puzzle_solved is True
+    assert q4.raft_state == "ready_to_sail"
     assert q4.bromen_dialogue_state == 3
     assert q4.quiz_state == 6
     print("[PASS] Quarter 4 2-tier shortcut successfully primes Bromen dialogue (Tier 1) and solves puzzle (Tier 2)!")

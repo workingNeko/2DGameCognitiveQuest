@@ -375,6 +375,8 @@ class UIStateMachine:
         True when world logic/timers should pause (e.g. during cognitive puzzles).
         """
         if self.current_handler is not None:
+            if hasattr(self.current_handler, "is_world_paused"):
+                return bool(self.current_handler.is_world_paused)
             return bool(getattr(self.current_handler, "pauses_world", self.is_cognitive_puzzle()))
         return self.is_cognitive_puzzle()
 
@@ -383,6 +385,8 @@ class UIStateMachine:
         True when the game world backdrop should be dimmed to highlight an overlay.
         """
         if self.current_handler is not None:
+            if hasattr(self.current_handler, "should_dim_world"):
+                return bool(self.current_handler.should_dim_world)
             return bool(getattr(self.current_handler, "dims_world", self.is_cognitive_puzzle()))
         return self.is_cognitive_puzzle()
 

@@ -727,14 +727,8 @@ class Database:
                 )
                 with _urlopen_resilient(post_req, timeout=8) as post_resp:
                     self._mark_online(post_resp)
-                    body_txt = post_resp.read().decode("utf-8", errors="ignore")
+                    post_resp.read()
                     if post_resp.status in (200, 201):
-                        try:
-                            created = json.loads(body_txt) if body_txt else None
-                            if isinstance(created, dict) and created.get("id") is not None:
-                                recreate_payload["_restored_id"] = created["id"]
-                        except Exception:
-                            pass
                         return True
             except urllib.error.HTTPError as he:
                 # 409 / duplicate PK means profile already exists on Vercel
@@ -932,14 +926,6 @@ class Database:
             return
         with lock:
             setattr(self, attr, max(0, getattr(self, attr, 0) + delta))
-
-    def _has_in_flight_sync_work(self):
-        return (
-            self._count_pending_sync() > 0
-            or bool(getattr(self, "_is_syncing_offline", False))
-            or getattr(self, "_in_flight_uploads", 0) > 0
-            or getattr(self, "_in_flight_purges", 0) > 0
-        )
 
     def _count_pending_sync(self):
         q_path = self._pending_sync_path()
@@ -1741,6 +1727,35 @@ class Database:
                     except Exception:
                         pass
                     is_fk_error = ("foreign key" in err_msg.lower() or "violates foreign key" in err_msg.lower())
+                    if is_fk_error:
+                        old_sid = item.get("studentId") if item.get("studentId") is not None else item.get("student_id")
+                        resolved_pk = self._resolve_updated_student_pk(
+                            old_sid,
+                            student_code=item.get("_student_code") or item.get("studentCode"),
+                        )
+                        if resolved_pk is not None and str(resolved_pk) != str(old_sid):
+                            retry_item = dict(item)
+                            retry_item["studentId"] = resolved_pk
+                            retry_item["student_id"] = resolved_pk
+                            try:
+                                if self._post_clean_game_result_direct(retry_item, timeout=8):
+                                    synced_count += 1
+                                    processed_sigs.add(item_sig)
+                                    self.invalidate_memory_cache("grades")
+                                    self.invalidate_memory_cache("game_results")
+                                    print(f"[SYNC RECOVERED] Flushed offline evaluation for student #{resolved_pk} (re-resolved from #{old_sid})")
+                                    continue
+                            except urllib.error.HTTPError as retry_err:
+                                try:
+                                    err_msg = retry_err.read().decode('utf-8', errors='ignore')
+                                except Exception:
+                                    pass
+                            except Exception:
+                                self._mark_offline()
+                                remaining.append(retry_item)
+                                remaining.extend(snapshot[i + 1:])
+                                break
+
                     retry_count = item.get("_retry_count", 0) + 1
                     item["_retry_count"] = retry_count
 
@@ -1771,6 +1786,9 @@ class Database:
                     d_sig = (disk_item.get("_qid"), disk_item.get("_rev"), disk_item.get("_type"), disk_item.get("studentId"), disk_item.get("score"), disk_item.get("_slot"), disk_item.get("queuedAt"))
                     if d_sig not in snapshot_sigs:
                         concurrent_updates.append(disk_item)
+                upgraded_qids = {d.get("_qid") for d in concurrent_updates if d.get("_qid")}
+                if upgraded_qids:
+                    remaining = [r for r in remaining if not (isinstance(r, dict) and r.get("_qid") in upgraded_qids)]
                 merged = remaining + concurrent_updates
                 if merged:
                     try:

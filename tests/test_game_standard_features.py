@@ -529,7 +529,14 @@ def test_mouse_clicks_quarter2_to_quarter4():
     # 3. TEST QUARTER 4 MOUSE CLICKS
     # -------------------------------------------------------------
     print("Testing Quarter 4 Mouse Click Handling...")
-    q4 = Quarter4(screen, menu, "map11.txt")
+    from unittest.mock import patch
+    from db.connect_db import Database
+    _mock_q4_qs = [
+        {"prompt": f"Q{i}", "optionA": "A", "optionB": "B", "optionC": "C", "optionD": "D", "correctAnswer": "A"}
+        for i in range(1, 7)
+    ]
+    with patch.object(Database, "get_questions", return_value=_mock_q4_qs):
+        q4 = Quarter4(screen, menu, "map11.txt")
     if hasattr(q4, 'instruction_modal'):
         q4.instruction_modal.hide()
     menu.quarter4 = q4

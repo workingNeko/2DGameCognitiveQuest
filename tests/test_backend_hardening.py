@@ -40,10 +40,13 @@ def test_assessment_cache():
     # Check that _assessment_cache exists
     assert hasattr(db, '_assessment_cache'), "_assessment_cache missing from Database"
     
-    # Manually populate or test lookup
-    db._assessment_cache[1] = 999
-    val = db.get_assessment_id(quarter=1)
-    assert val == 999, f"Expected 999 from cache, got {val}"
+    # Manually populate or test lookup using canonical slot key
+    db._assessment_cache["t1_s1"] = 999
+    try:
+        val = db.get_assessment_id(quarter=1)
+        assert val == 999, f"Expected 999 from cache, got {val}"
+    finally:
+        db._assessment_cache.pop("t1_s1", None)
     print("PASS: Assessment ID session caching verified (eliminates redundant network calls).")
 
 def test_student_and_question_caching():

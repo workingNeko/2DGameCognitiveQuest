@@ -663,16 +663,7 @@ class StudentSelect:
                         s["progress"] = compute_student_progress(completed_quarters=merged_scores)
                         s["score"] = sum(merged_scores.values())
 
-            self.apply_filter_and_sort()
-            if self.main_menu and getattr(self.main_menu, 'selected_student', None):
-                cur_sid = self.main_menu.selected_student.get("student_id")
-                for s in self.students:
-                    if s.get("student_id") == cur_sid:
-                        self.main_menu.selected_student["score"] = s.get("score", 0)
-                        self.main_menu.selected_student["progress"] = s.get("progress", 0)
-                        if hasattr(self.main_menu, 'setup_buttons'):
-                            self.main_menu.setup_buttons()
-                        break
+            self._cloud_sync_dirty = True
         except Exception as e:
             print(f"[STUDENT CLOUD SYNC WARN] {e}")
 
@@ -1424,6 +1415,18 @@ class StudentSelect:
     # =========================================================
     def update(self):
         """Update method - called every frame from main_menu"""
+        if getattr(self, '_cloud_sync_dirty', False):
+            self._cloud_sync_dirty = False
+            self.apply_filter_and_sort()
+            if self.main_menu and getattr(self.main_menu, 'selected_student', None):
+                cur_sid = self.main_menu.selected_student.get("student_id")
+                for s in self.students:
+                    if s.get("student_id") == cur_sid:
+                        self.main_menu.selected_student["score"] = s.get("score", 0)
+                        self.main_menu.selected_student["progress"] = s.get("progress", 0)
+                        if hasattr(self.main_menu, 'setup_buttons'):
+                            self.main_menu.setup_buttons()
+                        break
         list_rect = pygame.Rect(40, 120, self.width - 80, self.height - 200)
         display_list = self.get_display_students()
         total_content_h = len(display_list) * self.item_height + 20

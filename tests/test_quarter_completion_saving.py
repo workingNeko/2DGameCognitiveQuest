@@ -89,7 +89,14 @@ def test_quarter_completion_saving():
     expected_score = len(avail) * 100
     assert save_data["selected_student"]["score"] == expected_score, f"Expected {expected_score} pts, got {save_data['selected_student']['score']}"
     assert mm.selected_student["score"] == expected_score, "In-memory selected_student must be updated!"
-    assert mm.selected_student["progress"] in (25, 33, 50), f"In-memory selected_student progress must be updated! Got {mm.selected_student['progress']}"
+    from db.save_system import compute_student_progress
+    expected_progress = compute_student_progress(
+        completed_summatives=save_data.get("completed_summatives"),
+        completed_quarters=save_data.get("completed_quarters"),
+    )
+    assert mm.selected_student["progress"] == expected_progress and mm.selected_student["progress"] > 0, (
+        f"In-memory selected_student progress mismatch! Expected {expected_progress}%, got {mm.selected_student['progress']}"
+    )
     print(f"[PASS] Persistent save file and in-memory student updated with {expected_score} pts and {mm.selected_student['progress']}% progress!")
 
     # 4. Finish and return to hub
@@ -120,7 +127,7 @@ def test_quarter_completion_saving():
     matching = [s for s in ss_screen.students if str(s.get("student_id")) in [st_sid, "1"] or str(s.get("id")) in [str(st_dbid), "9"]]
     assert len(matching) > 0, "Student must exist in student list"
     assert matching[0]["score"] == expected_score, f"Expected {expected_score} score in StudentSelect, got {matching[0]['score']}"
-    assert matching[0]["progress"] in (25, 33, 50), f"Expected 25%, 33%, or 50% progress in StudentSelect, got {matching[0]['progress']}"
+    assert matching[0]["progress"] == expected_progress, f"Expected {expected_progress}% progress in StudentSelect, got {matching[0]['progress']}"
     print(f"[PASS] StudentSelect list displays real score ({expected_score}) and progress!")
 
     # 7. Verify Leaderboard contains completed quarter data

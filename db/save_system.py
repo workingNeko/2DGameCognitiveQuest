@@ -105,10 +105,27 @@ def atomic_save_json(path, data):
             raise e
 
 
-def _bump_path_generation(path):
+def _norm_save_key(path):
+    return path.replace("\\", "/") if path else path
+
+
+def _cancel_pending_async_save(path):
+    """Cancel any queued async autosave and advance path generation before a synchronous save."""
+    if not path:
+        return
+    key = _norm_save_key(path)
     with _ASYNC_QUEUE_LOCK:
-        gen = _PATH_GENERATIONS.get(path, 0) + 1
-        _PATH_GENERATIONS[path] = gen
+        _PENDING_ASYNC_SAVES.pop(key, None)
+        _PATH_GENERATIONS[key] = _PATH_GENERATIONS.get(key, 0) + 1
+
+
+def _bump_path_generation(path):
+    if not path:
+        return 0
+    key = _norm_save_key(path)
+    with _ASYNC_QUEUE_LOCK:
+        gen = _PATH_GENERATIONS.get(key, 0) + 1
+        _PATH_GENERATIONS[key] = gen
         return gen
 
 
@@ -251,11 +268,10 @@ def set_tutorial_completed(main_menu, student_id, completed=True):
     save_data["timestamp"] = time.time()
     
     path = get_save_path(student_id)
+    if not path:
+        return
     try:
-        # Cancel any queued periodic autosave from before stage completion so it cannot clobber this slot
-        with _ASYNC_QUEUE_LOCK:
-            _PENDING_ASYNC_SAVES.pop(path, None)
-            _PATH_GENERATIONS[path] = _PATH_GENERATIONS.get(path, 0) + 1
+        _cancel_pending_async_save(path)
         atomic_save_json(path, save_data)
         print(f"[TUTORIAL] Tutorial completed status saved for student {student_id}: {completed}")
     except Exception as e:
@@ -320,7 +336,7 @@ def delete_student_progress(student_id, student_db_id=None, main_menu=None):
                             pass
                     if should_delete:
                         try:
-                            _bump_path_generation(fpath)
+                            _cancel_pending_async_save(fpath)
                             if os.path.exists(fpath):
                                 os.remove(fpath)
                             bak_file = f"{fpath}.bak"
@@ -344,8 +360,8 @@ def delete_student_progress(student_id, student_db_id=None, main_menu=None):
                     student_id=sid,
                     student_db_id=db_id
                 )
-                # Refresh student DB PK after cascade delete+recreate assigns a new auto-increment id
-                if sid:
+                # Refresh student DB PK only when online after cascade delete+recreate assigns a new id
+                if sid and not db._is_offline_fast_fail():
                     live_students = db.get_students(force_refresh=True) or []
                     for st in live_students:
                         st_code = str(st.get("studentId") or st.get("student_id") or "")
@@ -625,11 +641,10 @@ def mark_quarter_completed(main_menu, quarter_name, score=100, percentage=100.0,
                 s["progress"] = cum_prog
     
     path = get_save_path(student_id)
+    if not path:
+        return
     try:
-        # Cancel any queued periodic autosave from before stage completion so it cannot clobber this slot
-        with _ASYNC_QUEUE_LOCK:
-            _PENDING_ASYNC_SAVES.pop(path, None)
-            _PATH_GENERATIONS[path] = _PATH_GENERATIONS.get(path, 0) + 1
+        _cancel_pending_async_save(path)
         atomic_save_json(path, save_data)
         print(f"[STAR] Slot '{slot_key}' ({slot_label}) marked as COMPLETED for student {student_id}! ({score} pts, {percentage:.1f}%) [Total: {cum_score} pts, {cum_prog}%]")
     except Exception as e:
@@ -880,9 +895,7 @@ def save_student_progress(main_menu, async_flush=False):
         return True
 
     try:
-        with _ASYNC_QUEUE_LOCK:
-            _PENDING_ASYNC_SAVES.pop(path, None)
-            _PATH_GENERATIONS[path] = _PATH_GENERATIONS.get(path, 0) + 1
+        _cancel_pending_async_save(path)
         atomic_save_json(path, save_data)
         print(f"[SAVE] Student progress saved successfully to: {path}")
         # Notify autosave manager for on-screen visual confirmation badge
@@ -1059,7 +1072,7 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
         if db_id is not None:
             target_sids.add(str(db_id))
 
-        st_list = db.get_students() or []
+        st_list = (db.get_students(force_refresh=True) if force_cloud_refresh else db.get_students()) or []
         matched_live_student = None
         for s in st_list:
             s_pk = str(s.get("id") or "")
@@ -1081,11 +1094,12 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
                 if isinstance(getattr(main_menu, "selected_student", None), dict):
                     main_menu.selected_student["id"] = db_id
 
-        saves_dir = "db/saves"
+        sample_save = get_save_path(sid_str or db_id)
+        saves_dir = os.path.dirname(sample_save) if sample_save else "db/saves"
         matching_save_paths = set()
         for tsid in target_sids:
             p = get_save_path(tsid)
-            if os.path.exists(p) or os.path.exists(f"{p}.bak"):
+            if p and (os.path.exists(p) or os.path.exists(f"{p}.bak")):
                 matching_save_paths.add(p)
 
         if os.path.exists(saves_dir):
@@ -1326,7 +1340,7 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
             with _IO_SAVE_LOCK:
                 for p in (matching_save_paths or {save_path}):
                     if p:
-                        _bump_path_generation(p)
+                        _cancel_pending_async_save(p)
                     if p and os.path.exists(p):
                         try:
                             os.remove(p)
@@ -1440,6 +1454,7 @@ def apply_student_progress(main_menu, save_data):
     # Restore student identifiers and object references
     if save_data.get("student_id"):
         main_menu.student_id = str(save_data["student_id"])
+    main_menu.tutorial_completed = bool(save_data.get("tutorial_completed", False))
     if save_data.get("selected_student"):
         main_menu.selected_student = save_data["selected_student"]
         if save_data["selected_student"].get("id"):
@@ -1583,23 +1598,6 @@ def apply_student_progress(main_menu, save_data):
             if "raft_state" in q_data and hasattr(q, 'raft_state'):
                 q.raft_state = q_data["raft_state"]
                         
-            # Reposition companion/NPC pathfinding coordinates based on quiz_station_index
-            if current_screen == "quarter2":
-                if q.quiz_station_index in q.quiz_stations:
-                    q.npc_knight_tile_x, q.npc_knight_tile_y = q.quiz_stations[q.quiz_station_index]
-                    q.npc_knight_x = q.npc_knight_tile_x * 32
-                    q.npc_knight_y = q.npc_knight_tile_y * 32
-            elif current_screen == "quarter3":
-                if q.quiz_station_index in q.quiz_stations:
-                    q.npc_skeleton_tile_x, q.npc_skeleton_tile_y = q.quiz_stations[q.quiz_station_index]
-                    q.npc_skeleton_x = q.npc_skeleton_tile_x * 32
-                    q.npc_skeleton_y = q.npc_skeleton_tile_y * 32
-            elif current_screen == "quarter4":
-                if q.quiz_station_index in q.quiz_stations:
-                    q.npc_bromen_tile_x, q.npc_bromen_tile_y = q.quiz_stations[q.quiz_station_index]
-                    q.npc_bromen_x = q.npc_bromen_tile_x * 32
-                    q.npc_bromen_y = q.npc_bromen_tile_y * 32
-            
             # Re-center Camera to player position
             ZOOM_FACTOR = 1.50
             q.camera_x = q.player_x + 16 - (q.width // 2) / ZOOM_FACTOR

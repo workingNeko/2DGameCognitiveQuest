@@ -22,8 +22,10 @@ def test_stage_select_ctrl_shift_b_barrier_cheat():
     mock_menu.student_id = "test_student"
     mock_menu.selected_student = {"first_name": "Hero"}
     mock_menu.audio_manager = MagicMock()
+    mock_menu.dev_noclip = False
     
-    with patch("db.save_system.get_completed_quarters", return_value={}):
+    with patch("db.save_system.get_completed_quarters", return_value={}), \
+         patch("db.save_system.load_student_progress", return_value=None):
         ss = StageSelect(screen, mock_menu)
         
         # 1. Verify default state - quarters 2, 3, 4 locked

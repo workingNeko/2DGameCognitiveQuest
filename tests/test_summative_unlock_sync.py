@@ -1,6 +1,5 @@
 import os
 import sys
-import json
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
@@ -25,7 +24,6 @@ class TestSummativeUnlockAndSyncIntegrity(unittest.TestCase):
         self.tmpdir = tempfile.TemporaryDirectory()
         self.saves_dir = os.path.join(self.tmpdir.name, "saves")
         os.makedirs(self.saves_dir, exist_ok=True)
-        self.orig_get_save_path = save_system.get_save_path
         save_system.invalidate_save_cache()
 
         def _tmp_save_path(student_id):
@@ -201,6 +199,27 @@ class TestSummativeUnlockAndSyncIntegrity(unittest.TestCase):
         data = save_system.load_student_progress("2026-999")
         self.assertTrue(data["completed_summatives"]["t1_s1"]["completed"])
         self.assertFalse(data["completed_quarters"]["quarter1"]["completed"])
+
+    def test_sync_retry_refreshes_stale_student_roster_cache(self):
+        """Forced sync retry must bypass the 8s get_students() cache so newly rotated PKs resolve."""
+        path = save_system.get_save_path("2026-999")
+        save_system.atomic_save_json(path, {
+            "student_id": "2026-999",
+            "selected_student": {"id": 172, "student_id": "2026-999"},
+            "completed_quarters": {"quarter1": {"completed": False, "score": 100}},
+            "completed_summatives": {"t1_s1": {"completed": True, "score": 100, "timestamp": 1.0}},
+        })
+        new_results = [{"id": 6200, "studentId": 179, "assessmentId": 9, "score": 100, "totalQuestions": 5, "correctAnswers": 5, "percentage": 100.0, "feedback": "Completed Term 1 - 1st Summative. [SLOT:t1_s1]"}]
+        with patch.object(db, "_is_offline_fast_fail", return_value=False), \
+             patch.object(db, "_count_pending_sync", return_value=0), \
+             patch.object(db, "get_students", side_effect=lambda force_refresh=False: [{"id": 179 if force_refresh else 172, "studentId": "2026-999"}]), \
+             patch.object(db, "get_game_results", side_effect=lambda filter_reset=True, force_refresh=False: new_results if force_refresh else []), \
+             patch.object(db, "get_available_summatives_for_term", return_value=[1, 2]):
+            res = self._run_sync()
+
+        self.assertEqual(res.get("action"), "updated")
+        self.assertEqual(self.main_menu.student_db_id, 179)
+        self.assertTrue(save_system.load_student_progress("2026-999")["completed_summatives"]["t1_s1"]["completed"])
 
 
 if __name__ == "__main__":
