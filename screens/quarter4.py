@@ -55,11 +55,12 @@ PORTAL_SIZES = {
 
 
 class Quarter4:
-    def __init__(self, screen, main_menu, map_name=None):
+    def __init__(self, screen, main_menu, map_name=None, summative_num="remedial"):
         self.screen = screen
         self.main_menu = main_menu
         self.width, self.height = screen.get_size()
         self.map_name = map_name if map_name else "map10.txt"
+        self.summative_num = summative_num
 
         # ============================================================
         # GESTURE SYSTEM - USE MAIN MENU'S DATA
@@ -1837,11 +1838,14 @@ class Quarter4:
             if retry_rect.collidepoint(pos):
                 self.stage_time_remaining = 600.0
                 self.time_up_dialog_active = False
+                s_num = getattr(self, 'summative_num', "remedial")
+                self.cleanup()
                 from screens.quarter4 import Quarter4
-                self.main_menu.quarter4 = Quarter4(self.screen, self.main_menu, self.map_name)
+                self.main_menu.quarter4 = Quarter4(self.screen, self.main_menu, self.map_name, summative_num=s_num)
                 return
             elif exit_rect.collidepoint(pos):
                 self.time_up_dialog_active = False
+                self.cleanup()
                 from screens.stageselect import StageSelect
                 self.main_menu.current_screen = "stage_select"
                 self.main_menu.stage_select = StageSelect(self.screen, self.main_menu)
@@ -1855,8 +1859,8 @@ class Quarter4:
                 return
             return
 
-        # Check HUD Guide Button click to re-open instructions
-        if getattr(self, 'guide_btn_rect', None) and self.guide_btn_rect.collidepoint(pos):
+        # Check HUD Guide Button click to re-open instructions (strictly during exploration)
+        if self.quiz_state == 0 and getattr(self, 'bromen_dialogue_state', 0) == 0 and getattr(self, 'guide_btn_rect', None) and self.guide_btn_rect.collidepoint(pos):
             map_instr = get_map_instructions(self.map_name, self.player_name)
             self.instruction_modal.show(map_instr)
             return
@@ -1947,6 +1951,7 @@ class Quarter4:
             if hit:
                 self.speed_boost_timer = 3.0
                 self.quiz_state = 0
+                self.answered_stations.add(self.quiz_station_index)
                 self.trigger_award_animation(self.quiz_station_index)
                 self._advance_to_next_unanswered_station()
                 save_student_progress(self.main_menu)
@@ -2025,8 +2030,8 @@ class Quarter4:
                         self.init_key_puzzle()
                 save_student_progress(self.main_menu)
 
-        # Check clicking directly on Bromen sprite
-        if getattr(self, 'npc_bromen_found', False) and not (getattr(self, 'key_puzzle_active', False) or getattr(self, 'emblem_puzzle_active', False)):
+        # Check clicking directly on Bromen sprite (only during exploration so active quiz modals cannot be overridden)
+        if self.quiz_state == 0 and getattr(self, 'bromen_dialogue_state', 0) == 0 and getattr(self, 'npc_bromen_found', False) and not (getattr(self, 'key_puzzle_active', False) or getattr(self, 'emblem_puzzle_active', False)):
             bx_screen = (self.npc_bromen_x - self.camera_x) * ZOOM
             by_screen = (self.npc_bromen_y - self.camera_y) * ZOOM
             b_rect = pygame.Rect(bx_screen, by_screen, TILE_SIZE * ZOOM, TILE_SIZE * ZOOM).inflate(32, 32)
@@ -2178,8 +2183,10 @@ class Quarter4:
                 for k, v in self.first_attempt_correct.items()
                 if v and str(k).isdigit() and 0 <= int(k) - 1 < len(self.quiz_questions) and self.quiz_questions[int(k) - 1].get("id")
             ]
-                from db.save_system import mark_quarter_completed
-                mark_quarter_completed(self.main_menu, "quarter4", score=score, percentage=percentage, total_questions=total_questions, summative_num="remedial", remediated_ids=remediated_ids, correct_answers=correct_answers)
+                if not getattr(self, 'completed', False):
+                    self.completed = True
+                    from db.save_system import mark_quarter_completed
+                    mark_quarter_completed(self.main_menu, "quarter4", score=score, percentage=percentage, total_questions=total_questions, summative_num="remedial", remediated_ids=remediated_ids, correct_answers=correct_answers)
                 self.victory_card.show(total_questions=total_questions, correct_first_try=correct_answers, score=score)
             return
 
@@ -2187,8 +2194,9 @@ class Quarter4:
         if getattr(self, 'is_map12', False):
             self.update_particles()
 
-        # 10-Minute Stage Timer
-        if not getattr(self, 'completed', False) and not self.time_up_dialog_active:
+        # 10-Minute Stage Timer (paused while Instruction Modal is open)
+        _instr_open = bool(getattr(self, 'instruction_modal', None) and getattr(self.instruction_modal, 'is_visible', False))
+        if not getattr(self, 'completed', False) and not self.time_up_dialog_active and not _instr_open:
             self.stage_time_remaining = max(0.0, self.stage_time_remaining - dt)
             if self.stage_time_remaining <= 60.0 and not getattr(self, 'timer_warning_played', False):
                 self.timer_warning_played = True
@@ -2236,7 +2244,7 @@ class Quarter4:
         # Update animations for all 6 Shape/Number Station NPCs
         if hasattr(self, 'station_npcs') and self.station_npcs:
             for num, data in self.station_npcs.items():
-                if len(data["frames"]) > 1:
+                if len(data.get("frames") or []) > 1:
                     data["anim_timer"] += 1
                     if data["anim_timer"] >= 14:
                         data["anim_timer"] = 0
@@ -2276,6 +2284,7 @@ class Quarter4:
                     self.quiz_state = 1
                     self.selected_choice_index = -1
                     self.eliminated_choices.clear()
+                    self.station_attempts[self.quiz_station_index] = 0
                     self.wrong_feedback_msg = ""
                     self.current_question_index = self.quiz_station_index - 1
                     if getattr(self, 'coin_clink', None):
@@ -2328,8 +2337,8 @@ class Quarter4:
                 self.raft_state = "ready_to_sail"
                 print("[WAVE] All stations answered! Lotus Raft is untethered and ready to sail!")
 
-            # Check if player is near the Lotus Raft when ready to sail (West Pier)
-            if self.raft_state == "ready_to_sail":
+            # Check if player is near the Lotus Raft when ready to sail (West Pier) - only during exploration
+            if self.raft_state == "ready_to_sail" and self.quiz_state == 0:
                 player_center_x = self.player_x + TILE_SIZE // 2
                 player_center_y = self.player_y + TILE_SIZE // 2
                 raft_center_x = self.raft_x + TILE_SIZE // 2
@@ -2969,7 +2978,124 @@ class Quarter4:
     # ============================================================
     # DRAW
     # ============================================================
+    def _ensure_q4_puzzle_dim(self):
+        if getattr(self, '_q4_puzzle_dim_surf', None) is None or self._q4_puzzle_dim_surf.get_size() != (self.width, self.height):
+            s = pygame.Surface((self.width, self.height))
+            s.fill((0, 0, 0))
+            if pygame.display.get_surface() is not None:
+                try:
+                    s = s.convert()
+                except Exception:
+                    pass
+            s.set_alpha(190)
+            self._q4_puzzle_dim_surf = s
+        return self._q4_puzzle_dim_surf
+
+    def _draw_q4_post_puzzle_overlays(self):
+        # Draw Area Title Animation (zero-copy composite wave)
+        if self.title_active:
+            draw_composite_title_wave(
+                self.screen,
+                self.title_letters,
+                self.title_total_width,
+                self.title_spacing,
+                self.pixel_font_size,
+                self.title_elapsed,
+            )
+
+        # Draw Golden Key award animation (flies down to Objectives HUD)
+        self.draw_key_award_animation()
+
+        # Draw 10-Minute Stage Timer HUD
+        self.draw_stage_timer_hud()
+
+        # Draw Time's Up modal dialog if timer expired
+        if self.time_up_dialog_active:
+            self.draw_time_up_dialog()
+
+        # Draw smooth seamless warp-out transition overlay
+        if self.warp_out_active:
+            progress = max(0.0, min(1.0, 1.0 - (self.warp_out_timer / self.warp_out_duration)))
+            if not hasattr(self, '_warp_overlay_surf') or self._warp_overlay_surf.get_size() != (self.width, self.height):
+                self._warp_overlay_surf = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
+            self._warp_overlay_surf.fill((186, 230, 253, int(progress * 255)))
+            center = (self.width // 2, self.height // 2)
+            max_r = int(math.hypot(self.width, self.height) / 2)
+            r = int(progress * max_r)
+            if r > 0:
+                pygame.draw.circle(self._warp_overlay_surf, (56, 189, 248, int((1.0 - progress) * 230)), center, r, max(3, int(10 * ZOOM)))
+                pygame.draw.circle(self._warp_overlay_surf, (255, 255, 255, int((1.0 - progress) * 200)), center, max(1, r - 8), max(2, int(4 * ZOOM)))
+            self.screen.blit(self._warp_overlay_surf, (0, 0))
+
+        # In-Game Universal Pause Button (always accessible)
+        self.pause_menu.draw_button(self.cursor_pos)
+
+        # Draw Celebration Particles
+        if hasattr(self, 'celebration_particles'):
+            self.celebration_particles.draw(self.screen)
+
+        # Draw 3-Star Victory Report Card Modal
+        if hasattr(self, 'victory_card') and self.victory_card.active:
+            self.victory_card.draw(self.cursor_pos)
+
+        # Draw Greeting Dialog overlay
+        if getattr(self, 'greeting_dialog', None):
+            self.greeting_dialog.draw(self.cursor_pos)
+
+        # Draw Instruction Modal overlay
+        if getattr(self, 'instruction_modal', None):
+            self.instruction_modal.draw(self.cursor_pos)
+
+        # Draw floating warning bubble if active (suppressed during puzzle/quiz modals to prevent header overlap)
+        _suppress_warn = (
+            self.key_puzzle_active
+            or getattr(self, 'emblem_puzzle_active', False)
+            or self.quiz_state not in (0, 6)
+            or self.bromen_dialogue_state in (1, 2)
+            or self.time_up_dialog_active
+            or self.pause_menu.is_paused
+        )
+        if not _suppress_warn and getattr(self, 'water_warning_message', None) and pygame.time.get_ticks() - getattr(self, 'water_warning_timer', 0) < 3500:
+            bw_font = self.get_ui_font(18, bold=True)
+            txt_surf = bw_font.render(self.water_warning_message, True, (255, 255, 255))
+            pad_x, pad_y = 24, 12
+            bw = txt_surf.get_width() + pad_x * 2
+            bh = txt_surf.get_height() + pad_y * 2
+            bx = (self.width - bw) // 2
+            by = 70
+            bubble_rect = pygame.Rect(bx, by, bw, bh)
+            bg_s = self._warn_bg_cache.get((bw, bh))
+            if bg_s is None:
+                bg_s = pygame.Surface((bw, bh), pygame.SRCALPHA)
+                bg_s.fill((15, 23, 42, 230))
+                if pygame.display.get_surface() is not None:
+                    bg_s = bg_s.convert_alpha()
+                self._warn_bg_cache[(bw, bh)] = bg_s
+            self.screen.blit(bg_s, (bx, by))
+            pygame.draw.rect(self.screen, (245, 158, 11), bubble_rect, 2, border_radius=12)
+            self.screen.blit(txt_surf, (bx + pad_x, by + pad_y))
+
+        # In-Game Universal Pause Modal (strictly topmost overlay)
+        if self.pause_menu.is_paused:
+            self.pause_menu.draw_modal(self.cursor_pos)
+
     def draw(self):
+        is_puzzle = (
+            self.quiz_state not in (1, 2, 3, 4, 5)
+            and self.bromen_dialogue_state not in (1, 2)
+            and bool(self.key_puzzle_active or getattr(self, 'emblem_puzzle_active', False))
+        )
+        if not is_puzzle:
+            self._puzzle_backdrop_surf = None
+        elif getattr(self, '_puzzle_backdrop_surf', None) is not None and self._puzzle_backdrop_surf.get_size() == (self.width, self.height):
+            self.screen.blit(self._puzzle_backdrop_surf, (0, 0))
+            if getattr(self, 'is_map12', False):
+                self.draw_addition_puzzle(skip_dim=True)
+            else:
+                self.draw_key_puzzle(skip_dim=True)
+            self._draw_q4_post_puzzle_overlays()
+            return
+
         self.screen.fill((0, 0, 0))
 
         cam_px = int(self.camera_x * ZOOM)
@@ -3166,6 +3292,9 @@ class Quarter4:
         # Draw Active Objective NPC Indicator and Off-Screen Compass Pointer
         self.draw_offscreen_compass_pointer()
 
+        # Draw exploration HUD before modal/puzzle dim so modals sit cleanly on top
+        self.draw_ui()
+
         # Draw quiz dialog overlays
         if self.quiz_state == 1:
             self.draw_quiz_dialog()
@@ -3184,93 +3313,20 @@ class Quarter4:
 
         # Draw Key Lock Box Puzzle overlay (or Addition Puzzle on Map 12)
         if self.key_puzzle_active or self.emblem_puzzle_active:
-            if self.state_machine.should_dim_world():
-                self.state_machine.render_dim_overlay(self.screen, alpha=160)
+            self.screen.blit(self._ensure_q4_puzzle_dim(), (0, 0))
+            snap = self.screen.copy()
+            if pygame.display.get_surface() is not None:
+                try:
+                    snap = snap.convert()
+                except Exception:
+                    pass
+            self._puzzle_backdrop_surf = snap
             if getattr(self, 'is_map12', False):
-                self.draw_addition_puzzle()
+                self.draw_addition_puzzle(skip_dim=True)
             else:
-                self.draw_key_puzzle()
+                self.draw_key_puzzle(skip_dim=True)
 
-        # Draw Area Title Animation (zero-copy composite wave)
-        if self.title_active:
-            draw_composite_title_wave(
-                self.screen,
-                self.title_letters,
-                self.title_total_width,
-                self.title_spacing,
-                self.pixel_font_size,
-                self.title_elapsed,
-            )
-
-        self.draw_ui()
-
-        # Draw Golden Key award animation (flies down to Objectives HUD)
-        self.draw_key_award_animation()
-
-        # Draw 10-Minute Stage Timer HUD
-        self.draw_stage_timer_hud()
-
-        # Draw Time's Up modal dialog if timer expired
-        if self.time_up_dialog_active:
-            self.draw_time_up_dialog()
-
-        # Draw smooth seamless warp-out transition overlay
-        if self.warp_out_active:
-            progress = max(0.0, min(1.0, 1.0 - (self.warp_out_timer / self.warp_out_duration)))
-            if not hasattr(self, '_warp_overlay_surf') or self._warp_overlay_surf.get_size() != (self.width, self.height):
-                self._warp_overlay_surf = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
-            self._warp_overlay_surf.fill((186, 230, 253, int(progress * 255)))
-            center = (self.width // 2, self.height // 2)
-            max_r = int(math.hypot(self.width, self.height) / 2)
-            r = int(progress * max_r)
-            if r > 0:
-                pygame.draw.circle(self._warp_overlay_surf, (56, 189, 248, int((1.0 - progress) * 230)), center, r, max(3, int(10 * ZOOM)))
-                pygame.draw.circle(self._warp_overlay_surf, (255, 255, 255, int((1.0 - progress) * 200)), center, max(1, r - 8), max(2, int(4 * ZOOM)))
-            self.screen.blit(self._warp_overlay_surf, (0, 0))
-
-        # In-Game Universal Pause Button (always accessible)
-        self.pause_menu.draw_button(self.cursor_pos)
-
-        # Draw Celebration Particles
-        if hasattr(self, 'celebration_particles'):
-            self.celebration_particles.draw(self.screen)
-
-        # Draw 3-Star Victory Report Card Modal
-        if hasattr(self, 'victory_card') and self.victory_card.active:
-            self.victory_card.draw(self.cursor_pos)
-
-        # Draw Greeting Dialog overlay
-        if getattr(self, 'greeting_dialog', None):
-            self.greeting_dialog.draw(self.cursor_pos)
-
-        # Draw Instruction Modal overlay
-        if getattr(self, 'instruction_modal', None):
-            self.instruction_modal.draw(self.cursor_pos)
-
-        # Draw floating warning bubble if active
-        if getattr(self, 'water_warning_message', None) and pygame.time.get_ticks() - getattr(self, 'water_warning_timer', 0) < 3500:
-            bw_font = self.get_ui_font(18, bold=True)
-            txt_surf = bw_font.render(self.water_warning_message, True, (255, 255, 255))
-            pad_x, pad_y = 24, 12
-            bw = txt_surf.get_width() + pad_x * 2
-            bh = txt_surf.get_height() + pad_y * 2
-            bx = (self.width - bw) // 2
-            by = 70
-            bubble_rect = pygame.Rect(bx, by, bw, bh)
-            bg_s = self._warn_bg_cache.get((bw, bh))
-            if bg_s is None:
-                bg_s = pygame.Surface((bw, bh), pygame.SRCALPHA)
-                bg_s.fill((15, 23, 42, 230))
-                if pygame.display.get_surface() is not None:
-                    bg_s = bg_s.convert_alpha()
-                self._warn_bg_cache[(bw, bh)] = bg_s
-            self.screen.blit(bg_s, (bx, by))
-            pygame.draw.rect(self.screen, (245, 158, 11), bubble_rect, 2, border_radius=12)
-            self.screen.blit(txt_surf, (bx + pad_x, by + pad_y))
-
-        # In-Game Universal Pause Modal (strictly topmost overlay)
-        if self.pause_menu.is_paused:
-            self.pause_menu.draw_modal(self.cursor_pos)
+        self._draw_q4_post_puzzle_overlays()
 
     def show_bridge_warning(self, msg):
         self.water_warning_message = msg
@@ -3326,13 +3382,16 @@ class Quarter4:
         pygame.draw.circle(self.screen, (254, 240, 138), (av_cx, av_cy - 3), 4)
         pygame.draw.arc(self.screen, (254, 240, 138), (av_cx - 6, av_cy + 1, 12, 10), 0, math.pi, 2)
 
-        # Character / Student Name
+        # Character / Student Name (cached scaled surface so long names never smoothscale every frame)
         char_name = getattr(self, 'player_name', 'Student')
-        name_font = self.get_ui_font(12, bold=True)
-        name_surf = name_font.render(char_name, True, (255, 255, 255))
-        if name_surf.get_width() > 125:
-            name_surf = pygame.transform.smoothscale(name_surf, (125, name_surf.get_height()))
-        self.screen.blit(name_surf, (card_x + 35, card_y + 8))
+        if getattr(self, '_cached_hud_name_key', None) != char_name or getattr(self, '_cached_hud_name_surf', None) is None:
+            name_font = self.get_ui_font(12, bold=True)
+            ns = name_font.render(char_name, True, (255, 255, 255))
+            if ns.get_width() > 125:
+                ns = pygame.transform.smoothscale(ns, (125, ns.get_height()))
+            self._cached_hud_name_key = char_name
+            self._cached_hud_name_surf = ns
+        self.screen.blit(self._cached_hud_name_surf, (card_x + 35, card_y + 8))
 
         # Percentage / status badge on top right
         pct = int((completed / max(1, tot_st)) * 100) if tot_st > 0 else 0
@@ -3384,8 +3443,17 @@ class Quarter4:
             g_text = g_font.render("[?] Guide", True, (251, 191, 36) if hov else (255, 255, 255))
             self.screen.blit(g_text, g_text.get_rect(center=self.guide_btn_rect.center))
 
-        # Draw Objectives HUD Box at the bottom center of the screen
-        if self.is_quiz_map:
+        # Draw Objectives HUD Box at the bottom center of the screen (hidden while puzzle/modal overlays are open)
+        _q4_modal = (
+            self.quiz_state not in (0, 6)
+            or getattr(self, 'key_puzzle_active', False)
+            or getattr(self, 'emblem_puzzle_active', False)
+            or getattr(self, 'addition_puzzle_active', False)
+            or getattr(self, 'bromen_dialogue_state', 0) in (1, 2, 3)
+            or getattr(self, 'time_up_dialog_active', False)
+            or self.pause_menu.is_paused
+        )
+        if self.is_quiz_map and not _q4_modal:
             box_w, box_h = 640, 96
             box_x = (self.width - box_w) // 2
             box_y = self.height - box_h - 12
@@ -3718,10 +3786,7 @@ class Quarter4:
             if hasattr(self, 'shape_npcs'):
                 for s in self.shape_npcs.values():
                     s["answered"] = True
-                    
-            if getattr(self, 'is_map12', False):
-                self.raft_state = "ready_to_sail"
-                
+
             self.player_block_timer = 0
             self.key_puzzle_solved = False
             self.emblem_puzzle_solved = False
@@ -3989,7 +4054,7 @@ class Quarter4:
                     save_student_progress(self.main_menu)
                     return "handled"
                 if self.check_portal_teleport_on_hold():
-                    return "back"
+                    return "handled"
                 elif self.quiz_state == 0:
                     self.lol_camera.recenter()
                 
@@ -4498,6 +4563,7 @@ class Quarter4:
             self.screen.blit(bg_surf, (bx, by))
             
             if banner_alpha < 255:
+                text_surf = text_surf.copy()
                 text_surf.set_alpha(banner_alpha)
             self.screen.blit(text_surf, (bx + 12, by + 7))
 
@@ -4762,98 +4828,109 @@ class Quarter4:
     def update_emblem_puzzle(self):
         self.update_key_puzzle()
 
-    def draw_key_puzzle(self):
+    def draw_key_puzzle(self, skip_dim=False):
         if not (self.key_puzzle_active or getattr(self, 'emblem_puzzle_active', False)):
             return
-            
-        if not hasattr(self, '_key_puzzle_dim') or self._key_puzzle_dim.get_size() != (self.width, self.height):
-            s = pygame.Surface((self.width, self.height))
-            s.fill((0, 0, 0))
-            if pygame.display.get_surface() is not None:
-                s = s.convert()
-            s.set_alpha(185)
-            self._key_puzzle_dim = s
-        self.screen.blit(self._key_puzzle_dim, (0, 0))
-        
+
+        has_disp = pygame.display.get_surface() is not None
+        if not skip_dim:
+            self.screen.blit(self._ensure_q4_puzzle_dim(), (0, 0))
+
         box_w, box_h = 820, 560
         box_x = (self.width - box_w) // 2
         box_y = (self.height - box_h) // 2
-        
-        if not hasattr(self, '_key_puzzle_bg'):
-            has_disp = pygame.display.get_surface() is not None
-            bg_s = pygame.Surface((box_w, box_h), pygame.SRCALPHA)
-            bg_s.fill((15, 23, 42, 245))
-            deck_s = pygame.Surface((265, 470), pygame.SRCALPHA)
-            deck_s.fill((16, 28, 44, 235))
+        deck_x = box_x + 525
+        deck_y = box_y + 45
+        deck_w, deck_h = 265, 470
+
+        panel_key = (bool(getattr(self, 'is_map12', False)), id(self.puzzle_block_img))
+        if getattr(self, '_key_panel_surf', None) is None or getattr(self, '_key_panel_key', None) != panel_key:
+            panel = pygame.Surface((box_w, box_h), pygame.SRCALPHA)
+            pygame.draw.rect(panel, (15, 23, 42, 245), (0, 0, box_w, box_h), border_radius=14)
+            pygame.draw.rect(panel, (218, 165, 32), (0, 0, box_w, box_h), 3, border_radius=14)
+
+            title_font = get_font("Comic Sans MS", 22, bold=True)
+            title_text = "ANCIENT LOTUS RAFT HELM PUZZLE" if getattr(self, 'is_map12', False) else "ANCIENT KEY LOCK PUZZLE"
+            title_surf = title_font.render(title_text, True, (255, 215, 0))
+            panel.blit(title_surf, ((box_w - title_surf.get_width()) // 2, 10))
+
+            if self.puzzle_block_img:
+                panel.blit(self.puzzle_block_img, (30, 45))
+            else:
+                pygame.draw.rect(panel, (40, 45, 55), (30, 45, 470, 470), border_radius=10)
+            pygame.draw.rect(panel, (120, 135, 155), (30, 45, 470, 470), 2, border_radius=10)
+
+            pygame.draw.rect(panel, (16, 28, 44, 235), (525, 45, deck_w, deck_h), border_radius=12)
+            pygame.draw.rect(panel, (218, 165, 32), (525, 45, deck_w, deck_h), 2, border_radius=12)
+
             ped_s = pygame.Surface((56, 100), pygame.SRCALPHA)
             ped_s.fill((10, 18, 30, 180))
             pygame.draw.rect(ped_s, (50, 75, 100, 120), (0, 0, 56, 100), 1, border_radius=8)
+            for i in range(6):
+                r_i, c_i = i // 2, i % 2
+                panel.blit(ped_s, (525 + 38 + c_i * 105 - 4, 45 + 50 + r_i * 125 - 4))
+
             glow_s = pygame.Surface((64, 108), pygame.SRCALPHA)
-            glow_s.fill((255, 215, 0, 90))
+            pygame.draw.rect(glow_s, (255, 215, 0, 90), (0, 0, 64, 108), border_radius=8)
             card_s = pygame.Surface((560, 160), pygame.SRCALPHA)
-            card_s.fill((15, 23, 42, 250))
+            pygame.draw.rect(card_s, (15, 23, 42, 250), (0, 0, 560, 160), border_radius=14)
+            pygame.draw.rect(card_s, (34, 197, 94), (0, 0, 560, 160), 3, border_radius=14)
             if has_disp:
-                bg_s = bg_s.convert_alpha()
-                deck_s = deck_s.convert_alpha()
-                ped_s = ped_s.convert_alpha()
+                panel = panel.convert_alpha()
                 glow_s = glow_s.convert_alpha()
                 card_s = card_s.convert_alpha()
-            self._key_puzzle_bg = bg_s
-            self._key_puzzle_deck = deck_s
-            self._key_puzzle_ped = ped_s
+            self._key_panel_surf = panel
+            self._key_panel_key = panel_key
             self._key_drag_glow = glow_s
             self._key_solved_card = card_s
-        self.screen.blit(self._key_puzzle_bg, (box_x, box_y))
-        pygame.draw.rect(self.screen, (218, 165, 32), (box_x, box_y, box_w, box_h), 3, border_radius=14)
-        
-        title_font = get_font("Comic Sans MS", 22, bold=True)
-        title_text = "ANCIENT LOTUS RAFT HELM PUZZLE" if getattr(self, 'is_map12', False) else "ANCIENT KEY LOCK PUZZLE"
-        title_surf = title_font.render(title_text, True, (255, 215, 0))
-        self.screen.blit(title_surf, (box_x + (box_w - title_surf.get_width()) // 2, box_y + 10))
-        
-        block_x = box_x + 30
-        block_y = box_y + 45
-        block_w, block_h = 470, 470
-        
-        # Draw the 6-slot lock block
-        if self.puzzle_block_img:
-            self.screen.blit(self.puzzle_block_img, (block_x, block_y))
-        else:
-            pygame.draw.rect(self.screen, (40, 45, 55), (block_x, block_y, block_w, block_h), border_radius=10)
-        pygame.draw.rect(self.screen, (120, 135, 155), (block_x, block_y, block_w, block_h), 2, border_radius=10)
-        
-        # Draw slot indicator glowing rune auras on empty slots
+            self._key_slot_ring_cache = {}
+            for rk in [("filled", 0)] + [("empty", p_step) for p_step in range(-3, 4)]:
+                r_surf = pygame.Surface((64, 64), pygame.SRCALPHA)
+                if rk[0] == "filled":
+                    pygame.draw.circle(r_surf, (56, 232, 198, 180), (32, 32), 28, 2)
+                else:
+                    pygame.draw.circle(r_surf, (0, 220, 255, 140), (32, 32), 26 + rk[1], 2)
+                    pygame.draw.circle(r_surf, (250, 204, 21, 50), (32, 32), 16)
+                if has_disp:
+                    r_surf = r_surf.convert_alpha()
+                self._key_slot_ring_cache[rk] = r_surf
+            self._key_btn_cache = {}
+            for hov_state in (False, True):
+                r_btn = pygame.Surface((160, 38), pygame.SRCALPHA)
+                pygame.draw.rect(r_btn, (255, 215, 0) if hov_state else (30, 41, 59), (0, 0, 160, 38), border_radius=8)
+                pygame.draw.rect(r_btn, (218, 165, 32), (0, 0, 160, 38), 2, border_radius=8)
+                btn_txt = get_font("Comic Sans MS", 13, bold=True).render("Reset Keys", True, (0, 0, 0) if hov_state else (255, 255, 255))
+                r_btn.blit(btn_txt, btn_txt.get_rect(center=(80, 19)))
+                if has_disp:
+                    r_btn = r_btn.convert_alpha()
+                self._key_btn_cache[hov_state] = r_btn
+
+        self.screen.blit(self._key_panel_surf, (box_x, box_y))
+
+        # Draw cached slot indicator glowing rune auras (zero per-frame 4-tuple RGBA surface allocations)
+        ring_cache = self._key_slot_ring_cache
+        pulse = int(math.sin(self.frame_counter * 0.12) * 3)
         for slot in self.key_puzzle_slots:
             sx = slot["target_x"]
             sy = slot["target_y"]
-            if not slot["is_filled"]:
-                pulse = int(math.sin(self.frame_counter * 0.12) * 3)
-                pygame.draw.circle(self.screen, (0, 220, 255, 140), (sx, sy), 26 + pulse, 2)
-                pygame.draw.circle(self.screen, (250, 204, 21, 50), (sx, sy), 16)
-            else:
-                pygame.draw.circle(self.screen, (56, 232, 198, 180), (sx, sy), 28, 2)
-                
-        # Draw Key Rack / Tray
-        deck_x = box_x + 525
-        deck_y = box_y + 45
-        deck_w = 265
-        deck_h = 470
-        
-        self.screen.blit(self._key_puzzle_deck, (deck_x, deck_y))
-        pygame.draw.rect(self.screen, (218, 165, 32), (deck_x, deck_y, deck_w, deck_h), 2, border_radius=12)
-        
-        # Pedestals for keys in deck
-        for i in range(6):
-            row = i // 2
-            col = i % 2
-            px = deck_x + 38 + col * 105
-            py = deck_y + 50 + row * 125
-            self.screen.blit(self._key_puzzle_ped, (px - 4, py - 4))
-        
+            r_key = ("filled", 0) if slot["is_filled"] else ("empty", pulse)
+            r_surf = ring_cache.get(r_key)
+            if r_surf is None:
+                r_surf = pygame.Surface((64, 64), pygame.SRCALPHA)
+                if r_key[0] == "filled":
+                    pygame.draw.circle(r_surf, (56, 232, 198, 180), (32, 32), 28, 2)
+                else:
+                    pygame.draw.circle(r_surf, (0, 220, 255, 140), (32, 32), 26 + pulse, 2)
+                    pygame.draw.circle(r_surf, (250, 204, 21, 50), (32, 32), 16)
+                if has_disp:
+                    r_surf = r_surf.convert_alpha()
+                ring_cache[r_key] = r_surf
+            self.screen.blit(r_surf, (sx - 32, sy - 32))
+
         label_font = get_font("Comic Sans MS", 13, bold=True)
         hint_font = get_font("Comic Sans MS", 11)
         placed_count = sum(1 for p in self.key_puzzle_pieces if p["is_placed"])
-        
+
         if placed_count < 6:
             deck_lbl = label_font.render(f"GOLDEN KEYS ({placed_count}/6 INSERTED)", True, (255, 215, 0))
             hint_txt = hint_font.render("Drag each key to insert & turn in keyholes", True, (180, 220, 240))
@@ -4863,17 +4940,14 @@ class Quarter4:
 
         self.screen.blit(deck_lbl, (deck_x + (deck_w - deck_lbl.get_width()) // 2, deck_y + 15))
         self.screen.blit(hint_txt, (deck_x + (deck_w - hint_txt.get_width()) // 2, deck_y + 36))
-        
-        # Draw unplaced keys (full key with shaft and bit)
+
+        # Draw unplaced keys
         for piece in self.key_puzzle_pieces:
             if not piece["is_placed"] and piece != self.dragged_key:
                 if self.puzzle_key_img:
                     self.screen.blit(self.puzzle_key_img, (piece["x"], piece["y"]))
-                    
-        # Draw placed keys (sliding into keyhole during insert, then edge-on vertical line turning into horizontal clover handle)
-        handle_sprite = getattr(self, 'puzzle_key_handle_img', None)
-        if handle_sprite is None:
-            handle_sprite = getattr(self, 'puzzle_key_img', None)
+
+        handle_sprite = getattr(self, 'puzzle_key_handle_img', None) or getattr(self, 'puzzle_key_img', None)
 
         for piece in self.key_puzzle_pieces:
             if piece["is_placed"]:
@@ -4881,61 +4955,53 @@ class Quarter4:
                 if slot_id is not None and slot_id < len(self.key_puzzle_slots):
                     sx = self.key_puzzle_slots[slot_id]["target_x"]
                     sy = self.key_puzzle_slots[slot_id]["target_y"]
-                    
+
                     if piece.get("inserting", False):
-                        # Visible sliding insertion: key shaft enters keyhole
                         t = piece.get("insert_progress", 0.0)
                         key_w, key_h = 38, 108
                         start_y = sy - key_h + 10
                         end_y = sy - 20
                         curr_y = start_y + t * (end_y - start_y)
-                        
+
                         clip_rect = pygame.Rect(sx - key_w // 2 - 10, sy - key_h - 20, key_w + 20, int(sy - (sy - key_h - 20) + 15))
                         prev_clip = self.screen.get_clip()
                         self.screen.set_clip(clip_rect)
-                        
                         if self.puzzle_key_img:
                             self.screen.blit(self.puzzle_key_img, (sx - key_w // 2, int(curr_y)))
-                            
                         self.screen.set_clip(prev_clip)
                     else:
-                        # Key is inserted: starts as a thin vertical line (facing back / edge-on), then turns horizontally!
                         angle = piece.get("turn_angle", 0.0)
                         turn_prog = piece.get("turn_progress", 1.0 if not piece.get("turning", False) else 0.0)
                         if handle_sprite:
                             yaw_rad = math.radians(90.0 * (1.0 - turn_prog))
                             scale_x = max(0.16, math.cos(yaw_rad))
-                            cur_w = max(12, int(76 * scale_x))
+                            cur_w = max(12, (int(76 * scale_x) // 4) * 4)
                             cur_h = 76
-                            q_ang = int(round(angle / 3.0) * 3)
+                            q_ang = int(round(angle / 6.0) * 6)
                             rot_key = (handle_sprite, cur_w, q_ang)
                             rotated_surf = self._key_rot_cache.get(rot_key)
                             if rotated_surf is None:
                                 scaled_handle = pygame.transform.smoothscale(handle_sprite, (cur_w, cur_h))
                                 rotated_surf = pygame.transform.rotozoom(scaled_handle, -q_ang, 1.0)
-                                if pygame.display.get_surface() is not None:
+                                if has_disp:
                                     rotated_surf = rotated_surf.convert_alpha()
                                 self._key_rot_cache[rot_key] = rotated_surf
                             rot_rect = rotated_surf.get_rect(center=(sx, sy))
                             self.screen.blit(rotated_surf, rot_rect)
-                        
+
         # Draw dragged key with golden glow
         if self.dragged_key and self.puzzle_key_img:
             self.screen.blit(self._key_drag_glow, (self.dragged_key["x"] - 8, self.dragged_key["y"] - 8))
             self.screen.blit(self.puzzle_key_img, (self.dragged_key["x"], self.dragged_key["y"]))
             pygame.draw.rect(self.screen, (250, 204, 21), (self.dragged_key["x"] - 2, self.dragged_key["y"] - 2, 52, 96), 2, border_radius=6)
-            
+
         # Draw Solved Victory Card & Continue Button when all 6 keys are turned
         if self.key_puzzle_solved_time > 0 or getattr(self, 'key_puzzle_all_placed', False):
             card_w, card_h = 560, 160
             card_x = box_x + (box_w - card_w) // 2
             card_y = box_y + (box_h - card_h) // 2
-            card_rect = pygame.Rect(card_x, card_y, card_w, card_h)
-            
-            self.screen.blit(self._key_solved_card, card_rect)
-            pygame.draw.rect(self.screen, (34, 197, 94), card_rect, 3, border_radius=14)
+            self.screen.blit(self._key_solved_card, (card_x, card_y))
 
-            # Header text
             s_font = get_font("Comic Sans MS", 20, bold=True)
             if getattr(self, 'is_map12', False):
                 h_text = "HELM UNLOCKED! RAFT READY!"
@@ -4949,11 +5015,10 @@ class Quarter4:
             h_surf = s_font.render(h_text, True, (250, 204, 21))
             self.screen.blit(h_surf, (card_x + (card_w - h_surf.get_width()) // 2, card_y + 18))
 
-            sub_font = pygame.font.SysFont("Comic Sans MS", 13)
+            sub_font = get_font("Comic Sans MS", 13)
             sub_surf = sub_font.render(sub_text, True, (255, 255, 255))
             self.screen.blit(sub_surf, (card_x + (card_w - sub_surf.get_width()) // 2, card_y + 52))
 
-            # Continue Button
             btn_w, btn_h = 320, 46
             btn_x = card_x + (card_w - btn_w) // 2
             btn_y = card_y + 92
@@ -4964,27 +5029,30 @@ class Quarter4:
             pygame.draw.rect(self.screen, btn_bg, btn_rect, border_radius=12)
             pygame.draw.rect(self.screen, (255, 255, 255), btn_rect, 2, border_radius=12)
 
-            b_font = pygame.font.SysFont("Comic Sans MS", 16, bold=True)
+            b_font = get_font("Comic Sans MS", 16, bold=True)
             b_surf = b_font.render(btn_text, True, (255, 255, 255))
             self.screen.blit(b_surf, b_surf.get_rect(center=btn_rect.center))
             self.key_puzzle_continue_btn_rect = btn_rect
-            
-        # Reset Button
+
+        # Reset Button (pre-baked normal/hover)
         reset_rect = pygame.Rect(deck_x + (deck_w - 160) // 2, deck_y + deck_h - 55, 160, 38)
         is_hover = reset_rect.collidepoint(self.cursor_pos)
-        r_color = (255, 215, 0) if is_hover else (30, 41, 59)
-        t_color = (0, 0, 0) if is_hover else (255, 255, 255)
-        
-        pygame.draw.rect(self.screen, r_color, reset_rect, border_radius=8)
-        pygame.draw.rect(self.screen, (218, 165, 32), reset_rect, 2, border_radius=8)
-        btn_font = pygame.font.SysFont("Comic Sans MS", 13, bold=True)
-        btn_txt = btn_font.render("Reset Keys", True, t_color)
-        self.screen.blit(btn_txt, btn_txt.get_rect(center=reset_rect.center))
+        r_btn = self._key_btn_cache.get(is_hover)
+        if r_btn is None:
+            r_btn = pygame.Surface((160, 38), pygame.SRCALPHA)
+            pygame.draw.rect(r_btn, (255, 215, 0) if is_hover else (30, 41, 59), (0, 0, 160, 38), border_radius=8)
+            pygame.draw.rect(r_btn, (218, 165, 32), (0, 0, 160, 38), 2, border_radius=8)
+            btn_txt = get_font("Comic Sans MS", 13, bold=True).render("Reset Keys", True, (0, 0, 0) if is_hover else (255, 255, 255))
+            r_btn.blit(btn_txt, btn_txt.get_rect(center=(80, 19)))
+            if has_disp:
+                r_btn = r_btn.convert_alpha()
+            self._key_btn_cache[is_hover] = r_btn
+        self.screen.blit(r_btn, reset_rect.topleft)
         self.reset_btn_rect = reset_rect
 
     # Legacy alias
-    def draw_emblem_puzzle(self):
-        self.draw_key_puzzle()
+    def draw_emblem_puzzle(self, skip_dim=False):
+        self.draw_key_puzzle(skip_dim=skip_dim)
 
     # ============================================================
     # MAP 12: SCATTERED ADDITION EQUATION PUZZLE
@@ -5213,84 +5281,118 @@ class Quarter4:
             if self.dragged_addition_piece:
                 self.drop_addition_piece()
 
-    def draw_addition_puzzle(self):
+    def draw_addition_puzzle(self, skip_dim=False):
         if not (self.key_puzzle_active or getattr(self, 'emblem_puzzle_active', False)):
             return
 
-        if not hasattr(self, '_add_puzzle_dim') or self._add_puzzle_dim.get_size() != (self.width, self.height):
-            has_disp = pygame.display.get_surface() is not None
-            ds = pygame.Surface((self.width, self.height))
-            ds.fill((0, 0, 0))
-            if has_disp:
-                ds = ds.convert()
-            ds.set_alpha(195)
-            bg_s = pygame.Surface((860, 540), pygame.SRCALPHA)
-            bg_s.fill((15, 23, 42, 250))
-            alt_s = pygame.Surface((810, 185), pygame.SRCALPHA)
-            alt_s.fill((10, 18, 30, 220))
-            tr_s = pygame.Surface((810, 225), pygame.SRCALPHA)
-            tr_s.fill((12, 22, 36, 220))
-            vc_s = pygame.Surface((580, 180), pygame.SRCALPHA)
-            vc_s.fill((15, 23, 42, 252))
-            if has_disp:
-                bg_s = bg_s.convert_alpha()
-                alt_s = alt_s.convert_alpha()
-                tr_s = tr_s.convert_alpha()
-                vc_s = vc_s.convert_alpha()
-            self._add_puzzle_dim = ds
-            self._add_puzzle_bg = bg_s
-            self._add_puzzle_altar = alt_s
-            self._add_puzzle_tray = tr_s
-            self._add_victory_card = vc_s
-        self.screen.blit(self._add_puzzle_dim, (0, 0))
+        has_disp = pygame.display.get_surface() is not None
+        if not skip_dim:
+            self.screen.blit(self._ensure_q4_puzzle_dim(), (0, 0))
 
         box_w, box_h = 860, 540
         box_x = (self.width - box_w) // 2
         box_y = (self.height - box_h) // 2
 
-        # Main Panel
-        self.screen.blit(self._add_puzzle_bg, (box_x, box_y))
-        pygame.draw.rect(self.screen, (218, 165, 32), (box_x, box_y, box_w, box_h), 3, border_radius=16)
+        ped_sig = tuple((p["home_x"] - box_x, p["home_y"] - box_y, p["w"], p["h"]) for p in getattr(self, 'addition_pieces', []))
+        panel_key = (box_w, box_h, ped_sig)
+        if getattr(self, '_add_panel_surf', None) is None or getattr(self, '_add_panel_key', None) != panel_key:
+            panel = pygame.Surface((box_w, box_h), pygame.SRCALPHA)
+            pygame.draw.rect(panel, (15, 23, 42, 250), (0, 0, box_w, box_h), border_radius=16)
+            pygame.draw.rect(panel, (218, 165, 32), (0, 0, box_w, box_h), 3, border_radius=16)
 
-        # Header Title
-        title_font = get_font("Comic Sans MS", 22, bold=True)
-        title_surf = title_font.render("ANCIENT LOTUS RAFT HELM PUZZLE", True, (255, 215, 0))
-        self.screen.blit(title_surf, (box_x + (box_w - title_surf.get_width()) // 2, box_y + 12))
+            title_font = get_font("Comic Sans MS", 22, bold=True)
+            title_surf = title_font.render("ANCIENT LOTUS RAFT HELM PUZZLE", True, (255, 215, 0))
+            panel.blit(title_surf, ((box_w - title_surf.get_width()) // 2, 12))
 
-        sub_font = get_font("Comic Sans MS", 13)
-        sub_text = "The rudder runes were scattered by the rapids! Arrange them into a correct addition equation:"
-        sub_surf = sub_font.render(sub_text, True, (203, 213, 225))
-        self.screen.blit(sub_surf, (box_x + (box_w - sub_surf.get_width()) // 2, box_y + 44))
+            sub_font = get_font("Comic Sans MS", 13)
+            sub_text = "The rudder runes were scattered by the rapids! Arrange them into a correct addition equation:"
+            sub_surf = sub_font.render(sub_text, True, (203, 213, 225))
+            panel.blit(sub_surf, ((box_w - sub_surf.get_width()) // 2, 44))
 
-        # Altar Deck Background
-        altar_rect = pygame.Rect(box_x + 25, box_y + 75, box_w - 50, 185)
-        self.screen.blit(self._add_puzzle_altar, altar_rect)
-        pygame.draw.rect(self.screen, (56, 189, 248, 140), altar_rect, 2, border_radius=12)
+            altar_rel = pygame.Rect(25, 75, box_w - 50, 185)
+            pygame.draw.rect(panel, (10, 18, 30, 220), altar_rel, border_radius=12)
+            pygame.draw.rect(panel, (56, 189, 248, 140), altar_rel, 2, border_radius=12)
 
-        deck_lbl_font = get_font("Comic Sans MS", 12, bold=True)
-        deck_lbl = deck_lbl_font.render("ANCIENT EQUATION PEDESTAL", True, (148, 163, 184))
-        self.screen.blit(deck_lbl, (altar_rect.x + 16, altar_rect.y + 10))
+            deck_lbl_font = get_font("Comic Sans MS", 12, bold=True)
+            deck_lbl = deck_lbl_font.render("ANCIENT EQUATION PEDESTAL", True, (148, 163, 184))
+            panel.blit(deck_lbl, (altar_rel.x + 16, altar_rel.y + 10))
 
-        # Draw 5 Slots
+            tray_rel = pygame.Rect(25, 280, box_w - 50, 225)
+            pygame.draw.rect(panel, (12, 22, 36, 220), tray_rel, border_radius=12)
+            pygame.draw.rect(panel, (218, 165, 32, 160), tray_rel, 2, border_radius=12)
+
+            tray_lbl = deck_lbl_font.render("SCATTERED RUNE TABLETS (DRAG TO SLOTS)", True, (250, 204, 21))
+            panel.blit(tray_lbl, (tray_rel.x + 16, tray_rel.y + 10))
+
+            for rx, ry, pw, ph in ped_sig:
+                ped_rect = pygame.Rect(rx + 6, ry + 6, pw - 12, ph - 12)
+                pygame.draw.rect(panel, (19, 30, 46), ped_rect, border_radius=10)
+                pygame.draw.rect(panel, (51, 65, 85), ped_rect, 1, border_radius=10)
+
+            vc_s = pygame.Surface((580, 180), pygame.SRCALPHA)
+            pygame.draw.rect(vc_s, (15, 23, 42, 252), (0, 0, 580, 180), border_radius=16)
+            pygame.draw.rect(vc_s, (34, 197, 94), (0, 0, 580, 180), 3, border_radius=16)
+
+            if has_disp:
+                panel = panel.convert_alpha()
+                vc_s = vc_s.convert_alpha()
+            self._add_panel_surf = panel
+            self._add_panel_key = panel_key
+            self._add_victory_card = vc_s
+            self._add_slot_surf_cache = {}
+            hint_font_pre = get_font("Comic Sans MS", 28, bold=True)
+            for slot in getattr(self, 'addition_slots', []):
+                sw, sh = slot["w"], slot["h"]
+                for is_emp in (True, False):
+                    h_str = slot["hint"] if is_emp else ""
+                    for p_step in range(-2, 3):
+                        sk = (sw, sh, h_str, is_emp, p_step)
+                        if sk not in self._add_slot_surf_cache:
+                            ss = pygame.Surface((sw, sh), pygame.SRCALPHA)
+                            pygame.draw.rect(ss, (24, 34, 52), (0, 0, sw, sh), border_radius=12)
+                            pygame.draw.rect(ss, (56, 189, 248) if is_emp else (34, 197, 94), (0, 0, sw, sh), max(1, 2 + p_step), border_radius=12)
+                            if is_emp:
+                                hs = hint_font_pre.render(h_str, True, (71, 85, 105))
+                                ss.blit(hs, hs.get_rect(center=(sw // 2, sh // 2)))
+                            if has_disp:
+                                ss = ss.convert_alpha()
+                            self._add_slot_surf_cache[sk] = ss
+            self._add_piece_surf_cache = {}
+            self._add_drag_glow_cache = {}
+            self._add_rst_btn_cache = {}
+            for hov_state in (False, True):
+                rb = pygame.Surface((140, 36), pygame.SRCALPHA)
+                pygame.draw.rect(rb, (234, 179, 8) if hov_state else (30, 41, 59), (0, 0, 140, 36), border_radius=8)
+                pygame.draw.rect(rb, (218, 165, 32), (0, 0, 140, 36), 2, border_radius=8)
+                rs = get_font("Comic Sans MS", 12, bold=True).render("Reset Runes", True, (0, 0, 0) if hov_state else (255, 255, 255))
+                rb.blit(rs, rs.get_rect(center=(70, 18)))
+                if has_disp:
+                    rb = rb.convert_alpha()
+                self._add_rst_btn_cache[hov_state] = rb
+
+        self.screen.blit(self._add_panel_surf, (box_x, box_y))
+
+        # Draw 5 Slots (pre-baked per state/pulse)
+        slot_cache = self._add_slot_surf_cache
         hint_font = get_font("Comic Sans MS", 28, bold=True)
         for slot in getattr(self, 'addition_slots', []):
-            s_rect = pygame.Rect(slot["x"], slot["y"], slot["w"], slot["h"])
-            pygame.draw.rect(self.screen, (24, 34, 52), s_rect, border_radius=12)
+            sw, sh = slot["w"], slot["h"]
+            is_empty = slot["placed_piece_id"] is None
             pulse = int(math.sin(self.frame_counter * 0.1 + slot["id"]) * 2)
-            glow_color = (56, 189, 248) if slot["placed_piece_id"] is None else (34, 197, 94)
-            pygame.draw.rect(self.screen, glow_color, s_rect, 2 + pulse, border_radius=12)
-
-            if slot["placed_piece_id"] is None:
-                h_surf = hint_font.render(slot["hint"], True, (71, 85, 105))
-                self.screen.blit(h_surf, h_surf.get_rect(center=s_rect.center))
-
-        # Scattered Tray Background
-        tray_rect = pygame.Rect(box_x + 25, box_y + 280, box_w - 50, 225)
-        self.screen.blit(self._add_puzzle_tray, tray_rect)
-        pygame.draw.rect(self.screen, (218, 165, 32, 160), tray_rect, 2, border_radius=12)
-
-        tray_lbl = deck_lbl_font.render("SCATTERED RUNE TABLETS (DRAG TO SLOTS)", True, (250, 204, 21))
-        self.screen.blit(tray_lbl, (tray_rect.x + 16, tray_rect.y + 10))
+            s_key = (sw, sh, slot["hint"] if is_empty else "", is_empty, pulse)
+            s_surf = slot_cache.get(s_key)
+            if s_surf is None:
+                s_surf = pygame.Surface((sw, sh), pygame.SRCALPHA)
+                pygame.draw.rect(s_surf, (24, 34, 52), (0, 0, sw, sh), border_radius=12)
+                glow_color = (56, 189, 248) if is_empty else (34, 197, 94)
+                pygame.draw.rect(s_surf, glow_color, (0, 0, sw, sh), max(1, 2 + pulse), border_radius=12)
+                if is_empty:
+                    h_surf = hint_font.render(slot["hint"], True, (71, 85, 105))
+                    s_surf.blit(h_surf, h_surf.get_rect(center=(sw // 2, sh // 2)))
+                if has_disp:
+                    s_surf = s_surf.convert_alpha()
+                slot_cache[s_key] = s_surf
+            self.screen.blit(s_surf, (slot["x"], slot["y"]))
 
         # Status text
         status_font = get_font("Comic Sans MS", 13, bold=True)
@@ -5302,65 +5404,80 @@ class Quarter4:
                 status_txt = status_font.render("Equation not balanced yet! Try swapping the numbers or sum.", True, (251, 191, 36))
         else:
             status_txt = status_font.render("Drag each rune tablet into an altar pedestal to build: [Number] + [Number] = [Sum]", True, (147, 197, 253))
-        self.screen.blit(status_txt, (tray_rect.x + 16, tray_rect.y + 35))
+        self.screen.blit(status_txt, (box_x + 41, box_y + 315))
 
-        # Draw Home pedestals in tray
-        for piece in getattr(self, 'addition_pieces', []):
-            ped_rect = pygame.Rect(piece["home_x"] + 6, piece["home_y"] + 6, piece["w"] - 12, piece["h"] - 12)
-            pygame.draw.rect(self.screen, (19, 30, 46), ped_rect, border_radius=10)
-            pygame.draw.rect(self.screen, (51, 65, 85), ped_rect, 1, border_radius=10)
-
-        # Draw Pieces (non-dragged first)
+        # Draw Pieces (memoized card surfaces — zero per-frame Surface allocation!)
         num_font = get_font("Comic Sans MS", 36, bold=True)
         sym_font = get_font("Comic Sans MS", 44, bold=True)
+        p_cache = self._add_piece_surf_cache
 
-        def draw_piece_card(p, is_hover=False, is_dragged=False):
-            p_rect = pygame.Rect(p["x"], p["y"], p["w"], p["h"])
-            s_rect = pygame.Rect(p["x"] + 3, p["y"] + (8 if is_dragged else 4), p["w"], p["h"])
-            pygame.draw.rect(self.screen, (8, 12, 20), s_rect, border_radius=14)
+        def get_piece_surf(p, is_hover=False, is_dragged=False):
+            pw, ph = p["w"], p["h"]
+            sh_dy = 8 if is_dragged else 4
+            k = (p["type"], p["text"], pw, ph, is_hover, is_dragged)
+            cs = p_cache.get(k)
+            if cs is None:
+                cs = pygame.Surface((pw + 4, ph + sh_dy + 2), pygame.SRCALPHA)
+                pygame.draw.rect(cs, (8, 12, 20), (3, sh_dy, pw, ph), border_radius=14)
+                if p["type"] == "num":
+                    c_bg = (30, 41, 59) if not is_hover else (51, 65, 85)
+                    b_col = (250, 204, 21)
+                    t_surf = num_font.render(p["text"], True, (253, 224, 71))
+                elif p["type"] == "op":
+                    c_bg = (12, 74, 110) if not is_hover else (3, 105, 161)
+                    b_col = (56, 189, 248)
+                    t_surf = sym_font.render("+", True, (224, 242, 254))
+                else:
+                    c_bg = (15, 76, 92) if not is_hover else (19, 99, 120)
+                    b_col = (45, 212, 191)
+                    t_surf = sym_font.render("=", True, (204, 251, 241))
+                pygame.draw.rect(cs, c_bg, (0, 0, pw, ph), border_radius=14)
+                pygame.draw.rect(cs, b_col, (0, 0, pw, ph), 3 if not is_dragged else 4, border_radius=14)
+                cs.blit(t_surf, t_surf.get_rect(center=(pw // 2, ph // 2)))
+                if has_disp:
+                    cs = cs.convert_alpha()
+                p_cache[k] = cs
+            return cs
 
-            if p["type"] == "num":
-                c_bg = (30, 41, 59) if not is_hover else (51, 65, 85)
-                b_col = (250, 204, 21)
-                t_surf = num_font.render(p["text"], True, (253, 224, 71))
-            elif p["type"] == "op":
-                c_bg = (12, 74, 110) if not is_hover else (3, 105, 161)
-                b_col = (56, 189, 248)
-                t_surf = sym_font.render("+", True, (224, 242, 254))
-            else:
-                c_bg = (15, 76, 92) if not is_hover else (19, 99, 120)
-                b_col = (45, 212, 191)
-                t_surf = sym_font.render("=", True, (204, 251, 241))
-
-            pygame.draw.rect(self.screen, c_bg, p_rect, border_radius=14)
-            pygame.draw.rect(self.screen, b_col, p_rect, 3 if not is_dragged else 4, border_radius=14)
-            self.screen.blit(t_surf, t_surf.get_rect(center=p_rect.center))
-
+        cx_m, cy_m = self.cursor_pos
         for piece in getattr(self, 'addition_pieces', []):
             if piece is not self.dragged_addition_piece:
-                p_rect = pygame.Rect(piece["x"], piece["y"], piece["w"], piece["h"])
-                is_hov = p_rect.collidepoint(self.cursor_pos)
-                draw_piece_card(piece, is_hover=is_hov, is_dragged=False)
+                px, py, pw, ph = int(piece["x"]), int(piece["y"]), piece["w"], piece["h"]
+                is_hov = (px <= cx_m < px + pw) and (py <= cy_m < py + ph)
+                self.screen.blit(get_piece_surf(piece, is_hover=is_hov, is_dragged=False), (px, py))
 
-        # Draw Dragged Piece on top
+        # Draw Dragged Piece on top (cached glow surface — zero per-frame allocation!)
         if self.dragged_addition_piece:
             p = self.dragged_addition_piece
-            glow_surf = pygame.Surface((p["w"] + 24, p["h"] + 24), pygame.SRCALPHA)
-            pygame.draw.rect(glow_surf, (255, 215, 0, 75), (0, 0, p["w"] + 24, p["h"] + 24), border_radius=18)
-            self.screen.blit(glow_surf, (p["x"] - 12, p["y"] - 12))
-            draw_piece_card(p, is_hover=True, is_dragged=True)
+            pw, ph = p["w"], p["h"]
+            glow_surf = self._add_drag_glow_cache.get((pw, ph))
+            if glow_surf is None:
+                glow_surf = pygame.Surface((pw + 24, ph + 24), pygame.SRCALPHA)
+                pygame.draw.rect(glow_surf, (255, 215, 0, 75), (0, 0, pw + 24, ph + 24), border_radius=18)
+                if has_disp:
+                    glow_surf = glow_surf.convert_alpha()
+                self._add_drag_glow_cache[(pw, ph)] = glow_surf
+            px, py = int(p["x"]), int(p["y"])
+            self.screen.blit(glow_surf, (px - 12, py - 12))
+            self.screen.blit(get_piece_surf(p, is_hover=True, is_dragged=True), (px, py))
 
-        # Reset Button in bottom right
+        # Reset Button in bottom right (cached)
         reset_w, reset_h = 140, 36
         reset_x = box_x + box_w - reset_w - 40
         reset_y = box_y + box_h - reset_h - 18
         reset_rect = pygame.Rect(reset_x, reset_y, reset_w, reset_h)
         is_reset_hov = reset_rect.collidepoint(self.cursor_pos)
-        pygame.draw.rect(self.screen, (234, 179, 8) if is_reset_hov else (30, 41, 59), reset_rect, border_radius=8)
-        pygame.draw.rect(self.screen, (218, 165, 32), reset_rect, 2, border_radius=8)
-        rst_font = get_font("Comic Sans MS", 12, bold=True)
-        rst_surf = rst_font.render("Reset Runes", True, (0, 0, 0) if is_reset_hov else (255, 255, 255))
-        self.screen.blit(rst_surf, rst_surf.get_rect(center=reset_rect.center))
+        rst_btn = self._add_rst_btn_cache.get(is_reset_hov)
+        if rst_btn is None:
+            rst_btn = pygame.Surface((reset_w, reset_h), pygame.SRCALPHA)
+            pygame.draw.rect(rst_btn, (234, 179, 8) if is_reset_hov else (30, 41, 59), (0, 0, reset_w, reset_h), border_radius=8)
+            pygame.draw.rect(rst_btn, (218, 165, 32), (0, 0, reset_w, reset_h), 2, border_radius=8)
+            rst_surf = get_font("Comic Sans MS", 12, bold=True).render("Reset Runes", True, (0, 0, 0) if is_reset_hov else (255, 255, 255))
+            rst_btn.blit(rst_surf, rst_surf.get_rect(center=(reset_w // 2, reset_h // 2)))
+            if has_disp:
+                rst_btn = rst_btn.convert_alpha()
+            self._add_rst_btn_cache[is_reset_hov] = rst_btn
+        self.screen.blit(rst_btn, reset_rect.topleft)
         self.addition_reset_btn_rect = reset_rect
 
         # Solved Victory Card Overlay
@@ -5368,10 +5485,7 @@ class Quarter4:
             card_w, card_h = 580, 180
             card_x = box_x + (box_w - card_w) // 2
             card_y = box_y + (box_h - card_h) // 2
-            card_rect = pygame.Rect(card_x, card_y, card_w, card_h)
-
-            self.screen.blit(self._add_victory_card, card_rect)
-            pygame.draw.rect(self.screen, (34, 197, 94), card_rect, 3, border_radius=16)
+            self.screen.blit(self._add_victory_card, (card_x, card_y))
 
             id_to_p = {p["id"]: p for p in self.addition_pieces}
             slot_pieces = [id_to_p.get(s.get("placed_piece_id")) for s in self.addition_slots]
@@ -5671,6 +5785,9 @@ class Quarter4:
     def cleanup(self):
         self._bg_map_surface = None
         self._fg_obstacles_surface = None
+        self._puzzle_backdrop_surf = None
+        self._key_panel_surf = None
+        self._add_panel_surf = None
         if hasattr(self, '_scaled_tile_cache'):
             self._scaled_tile_cache.clear()
         if hasattr(self, '_scaled_sprite_cache'):

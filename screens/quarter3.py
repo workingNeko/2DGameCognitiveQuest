@@ -2310,11 +2310,14 @@ class Quarter3:
             if retry_rect.collidepoint(pos):
                 self.stage_time_remaining = 600.0
                 self.time_up_dialog_active = False
+                s_num = getattr(self, 'summative_num', 1)
+                self.cleanup()
                 from screens.quarter3 import Quarter3
-                self.main_menu.quarter3 = Quarter3(self.screen, self.main_menu, self.map_name)
+                self.main_menu.quarter3 = Quarter3(self.screen, self.main_menu, self.map_name, summative_num=s_num)
                 return
             elif exit_rect.collidepoint(pos):
                 self.time_up_dialog_active = False
+                self.cleanup()
                 from screens.stageselect import StageSelect
                 self.main_menu.current_screen = "stage_select"
                 self.main_menu.stage_select = StageSelect(self.screen, self.main_menu)
@@ -2334,8 +2337,8 @@ class Quarter3:
                 return
             return
 
-        # Check HUD Guide Button click to re-open instructions
-        if getattr(self, 'guide_btn_rect', None) and self.guide_btn_rect.collidepoint(pos):
+        # Check HUD Guide Button click to re-open instructions (only during exploration)
+        if self.quiz_state == 0 and getattr(self, 'guardian_skeleton_state', 0) in (0, 1) and getattr(self, 'guide_btn_rect', None) and self.guide_btn_rect.collidepoint(pos):
             map_instr = get_map_instructions(self.map_name, self.player_name)
             self.instruction_modal.show(map_instr)
             return
@@ -2371,9 +2374,10 @@ class Quarter3:
                 self.guardian_skeleton_state = 1 if self._is_all_stations_cleared() else 0
                 self.guardian_skeleton_proximity_cooldown = 4.0
                 return
+            return
 
-        # Check clicking directly on the Skeleton Guardian sprite to talk
-        if getattr(self, 'npc_skeleton_found', False) and not getattr(self, 'solar_array_puzzle_active', False):
+        # Check clicking directly on the Skeleton Guardian sprite to talk (strictly during exploration)
+        if self.quiz_state == 0 and getattr(self, 'npc_skeleton_found', False) and not getattr(self, 'solar_array_puzzle_active', False):
             sx_screen = (self.npc_skeleton_x - self.camera_x) * ZOOM
             sy_screen = (self.npc_skeleton_y - self.camera_y) * ZOOM
             s_rect = pygame.Rect(sx_screen, sy_screen, TILE_SIZE * ZOOM, TILE_SIZE * ZOOM).inflate(36, 36)
@@ -2555,13 +2559,16 @@ class Quarter3:
                 if not v and str(k).isdigit() and 0 <= int(k) - 1 < len(self.quiz_questions) and self.quiz_questions[int(k) - 1].get("id")
             ]
                 s_num = getattr(self, 'summative_num', 1)
-                from db.save_system import mark_quarter_completed
-                mark_quarter_completed(self.main_menu, "quarter3", score=score, percentage=percentage, total_questions=total_questions, summative_num=s_num, missed_ids=missed_ids, correct_answers=correct_answers)
+                if not getattr(self, 'completed', False):
+                    self.completed = True
+                    from db.save_system import mark_quarter_completed
+                    mark_quarter_completed(self.main_menu, "quarter3", score=score, percentage=percentage, total_questions=total_questions, summative_num=s_num, missed_ids=missed_ids, correct_answers=correct_answers)
                 self.victory_card.show(total_questions=total_questions, correct_first_try=correct_answers, score=score)
             return
 
-        # 10-Minute Stage Timer
-        if not getattr(self, 'completed', False) and not self.time_up_dialog_active:
+        # 10-Minute Stage Timer (paused while Instruction Modal is open)
+        _instr_open = bool(getattr(self, 'instruction_modal', None) and getattr(self.instruction_modal, 'is_visible', False))
+        if not getattr(self, 'completed', False) and not self.time_up_dialog_active and not _instr_open:
             self.stage_time_remaining = max(0.0, self.stage_time_remaining - dt)
             if self.stage_time_remaining <= 60.0 and not getattr(self, 'timer_warning_played', False):
                 self.timer_warning_played = True
@@ -2579,13 +2586,15 @@ class Quarter3:
         if hasattr(self, 'path_guide'):
             self.path_guide.update(dt)
 
-        # Update animations for all 5 Shape Station NPCs
+        # Update animations for all Shape Station NPCs
         if hasattr(self, 'station_npcs'):
             for num, data in self.station_npcs.items():
-                data["anim_timer"] += 1
-                if data["anim_timer"] >= 14:
-                    data["anim_timer"] = 0
-                    data["anim_frame"] = (data["anim_frame"] + 1) % len(data["frames"])
+                frames = data.get("frames")
+                if frames:
+                    data["anim_timer"] += 1
+                    if data["anim_timer"] >= 14:
+                        data["anim_timer"] = 0
+                        data["anim_frame"] = (data["anim_frame"] + 1) % len(frames)
 
         if hasattr(self, 'player_block_timer') and self.player_block_timer > 0:
             self.player_block_timer -= dt
@@ -2767,15 +2776,20 @@ class Quarter3:
             if self.camera_pan_timer >= self.camera_pan_duration:
                 tot_st = getattr(self, 'active_station_count', len(self.quiz_questions))
                 self.camera_pan_active = False
-                if self.quiz_station_index < tot_st:
-                    self.quiz_station_index += 1
-                    self.current_question_index += 1
+                answered_set = getattr(self, 'answered_stations', set()) or set()
+                unanswered = [
+                    sid for sid in range(1, tot_st + 1)
+                    if sid not in answered_set and not self.station_npcs.get(sid, {}).get("answered", False)
+                ]
+                if unanswered:
+                    self.quiz_station_index = unanswered[0]
+                    self.current_question_index = self.quiz_station_index - 1
                     self.quiz_state = 0
                 else:
-                    self.quiz_station_index = 6
+                    self.quiz_station_index = tot_st + 1
                     self.current_question_index = tot_st
                     self.guardian_skeleton_state = 1
-                    self.quiz_state = 0
+                    self.quiz_state = 6 if (getattr(self, 'fraction_match_solved', False) or getattr(self, 'solar_array_puzzle_solved', False)) else 0
                     if self.is_caravan_mode:
                         self.caravan_x = self.player_x
                         self.caravan_y = self.player_y
@@ -3087,7 +3101,80 @@ class Quarter3:
     # ============================================================
     # DRAW
     # ============================================================
+    def _ensure_q3_puzzle_dim(self):
+        if getattr(self, '_fraction_match_dim_overlay', None) is None or self._fraction_match_dim_overlay.get_size() != (self.width, self.height):
+            s = pygame.Surface((self.width, self.height))
+            s.fill((10, 15, 29))
+            if pygame.display.get_surface() is not None:
+                s = s.convert()
+            s.set_alpha(230)
+            self._fraction_match_dim_overlay = s
+        return self._fraction_match_dim_overlay
+
+    def _draw_q3_post_puzzle_overlays(self):
+        # Draw Area Title Animation (zero-copy composite wave)
+        if self.title_active:
+            draw_composite_title_wave(
+                self.screen,
+                self.title_letters,
+                self.title_total_width,
+                self.title_spacing,
+                self.pixel_font_size,
+                self.title_elapsed,
+            )
+
+        if self.time_up_dialog_active:
+            self.draw_time_up_dialog()
+
+        # Draw smooth seamless warp-out transition overlay
+        if self.warp_out_active:
+            progress = max(0.0, min(1.0, 1.0 - (self.warp_out_timer / self.warp_out_duration)))
+            if not hasattr(self, '_warp_overlay_surf') or self._warp_overlay_surf.get_size() != (self.width, self.height):
+                self._warp_overlay_surf = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
+            self._warp_overlay_surf.fill((254, 240, 138, int(progress * 255)))
+            center = (self.width // 2, self.height // 2)
+            max_r = int(math.hypot(self.width, self.height) / 2)
+            r = int(progress * max_r)
+            if r > 0:
+                pygame.draw.circle(self._warp_overlay_surf, (245, 158, 11, int((1.0 - progress) * 230)), center, r, max(3, int(10 * ZOOM)))
+                pygame.draw.circle(self._warp_overlay_surf, (255, 255, 255, int((1.0 - progress) * 200)), center, max(1, r - 8), max(2, int(4 * ZOOM)))
+            self.screen.blit(self._warp_overlay_surf, (0, 0))
+
+        # In-Game Universal Pause Button & Modal
+        self.pause_menu.draw_button(self.cursor_pos)
+        if self.pause_menu.is_paused:
+            self.pause_menu.draw_modal(self.cursor_pos)
+
+        # Draw Celebration Particles
+        if hasattr(self, 'celebration_particles'):
+            self.celebration_particles.draw(self.screen)
+
+        # Draw 3-Star Victory Report Card Modal
+        if hasattr(self, 'victory_card') and self.victory_card.active:
+            self.victory_card.draw(self.cursor_pos)
+
+        # Draw Greeting Dialog overlay
+        if getattr(self, 'greeting_dialog', None):
+            self.greeting_dialog.draw(self.cursor_pos)
+
+        # Draw Instruction Modal overlay
+        if getattr(self, 'instruction_modal', None):
+            self.instruction_modal.draw(self.cursor_pos)
+
     def draw(self):
+        is_puzzle = (
+            self.guardian_skeleton_state != 2
+            and self.quiz_state not in (1, 2, 3, 4, 5)
+            and (self.guardian_skeleton_state == 3 or self.fraction_match_active or self.solar_array_puzzle_active or self.fraction_bakery_active)
+        )
+        if not is_puzzle:
+            self._puzzle_backdrop_surf = None
+        elif getattr(self, '_puzzle_backdrop_surf', None) is not None and self._puzzle_backdrop_surf.get_size() == (self.width, self.height):
+            self.screen.blit(self._puzzle_backdrop_surf, (0, 0))
+            self.draw_solar_array_puzzle(skip_dim=True)
+            self._draw_q3_post_puzzle_overlays()
+            return
+
         self.draw_math_background()
 
         cam_px = int(self.camera_x * ZOOM)
@@ -3247,8 +3334,11 @@ class Quarter3:
         # Draw Active Objective NPC Indicator and Off-Screen Compass Pointer
         self.draw_offscreen_compass_pointer()
 
-        # Draw dim overlay for State.CognitivePuzzle before minigame UI
-        if self.state_machine.should_dim_world():
+        # Draw exploration HUD before modal/puzzle dim so modals sit cleanly on top
+        self.draw_ui()
+
+        # Draw dim overlay for State.CognitivePuzzle before minigame UI (only when not handled by Fraction Match backdrop)
+        if self.state_machine.should_dim_world() and not is_puzzle:
             self.state_machine.render_dim_overlay(self.screen, alpha=160)
 
         # Draw quiz dialog overlays if opened
@@ -3266,56 +3356,18 @@ class Quarter3:
         # Draw Skeleton Guardian Prompt & Sun Temple Fraction Match modals
         if self.guardian_skeleton_state == 2:
             self.draw_skeleton_guardian_prompt()
-        elif self.guardian_skeleton_state == 3 or self.fraction_match_active or self.solar_array_puzzle_active or self.fraction_bakery_active:
-            self.draw_solar_array_puzzle()
+        elif is_puzzle:
+            self.screen.blit(self._ensure_q3_puzzle_dim(), (0, 0))
+            snap = self.screen.copy()
+            if pygame.display.get_surface() is not None:
+                try:
+                    snap = snap.convert()
+                except Exception:
+                    pass
+            self._puzzle_backdrop_surf = snap
+            self.draw_solar_array_puzzle(skip_dim=True)
 
-        # Draw Area Title Animation (zero-copy composite wave)
-        if self.title_active:
-            draw_composite_title_wave(
-                self.screen,
-                self.title_letters,
-                self.title_total_width,
-                self.title_spacing,
-                self.pixel_font_size,
-                self.title_elapsed,
-            )
-
-        self.draw_ui()
-
-        # Draw smooth seamless warp-out transition overlay
-        if self.warp_out_active:
-            progress = max(0.0, min(1.0, 1.0 - (self.warp_out_timer / self.warp_out_duration)))
-            if not hasattr(self, '_warp_overlay_surf') or self._warp_overlay_surf.get_size() != (self.width, self.height):
-                self._warp_overlay_surf = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
-            self._warp_overlay_surf.fill((254, 240, 138, int(progress * 255)))
-            center = (self.width // 2, self.height // 2)
-            max_r = int(math.hypot(self.width, self.height) / 2)
-            r = int(progress * max_r)
-            if r > 0:
-                pygame.draw.circle(self._warp_overlay_surf, (245, 158, 11, int((1.0 - progress) * 230)), center, r, max(3, int(10 * ZOOM)))
-                pygame.draw.circle(self._warp_overlay_surf, (255, 255, 255, int((1.0 - progress) * 200)), center, max(1, r - 8), max(2, int(4 * ZOOM)))
-            self.screen.blit(self._warp_overlay_surf, (0, 0))
-
-        # In-Game Universal Pause Button & Modal
-        self.pause_menu.draw_button(self.cursor_pos)
-        if self.pause_menu.is_paused:
-            self.pause_menu.draw_modal(self.cursor_pos)
-
-        # Draw Celebration Particles
-        if hasattr(self, 'celebration_particles'):
-            self.celebration_particles.draw(self.screen)
-
-        # Draw 3-Star Victory Report Card Modal
-        if hasattr(self, 'victory_card') and self.victory_card.active:
-            self.victory_card.draw(self.cursor_pos)
-
-        # Draw Greeting Dialog overlay
-        if getattr(self, 'greeting_dialog', None):
-            self.greeting_dialog.draw(self.cursor_pos)
-
-        # Draw Instruction Modal overlay
-        if getattr(self, 'instruction_modal', None):
-            self.instruction_modal.draw(self.cursor_pos)
+        self._draw_q3_post_puzzle_overlays()
 
     def draw_character_completion_status_hud(self):
         """Draws character question completion status card at top-left of the game interface."""
@@ -3371,13 +3423,16 @@ class Quarter3:
         pygame.draw.circle(self.screen, (254, 240, 138), (av_cx, av_cy - 3), 4)
         pygame.draw.arc(self.screen, (254, 240, 138), (av_cx - 6, av_cy + 1, 12, 10), 0, math.pi, 2)
 
-        # Character / Student Name
+        # Character / Student Name (cached scaled surface so long names never smoothscale every frame)
         char_name = getattr(self, 'player_name', 'Student')
-        name_font = self.get_ui_font(12, bold=True)
-        name_surf = name_font.render(char_name, True, (255, 255, 255))
-        if name_surf.get_width() > 125:
-            name_surf = pygame.transform.smoothscale(name_surf, (125, name_surf.get_height()))
-        self.screen.blit(name_surf, (card_x + 35, card_y + 8))
+        if getattr(self, '_cached_hud_name_key', None) != char_name or getattr(self, '_cached_hud_name_surf', None) is None:
+            name_font = self.get_ui_font(12, bold=True)
+            ns = name_font.render(char_name, True, (255, 255, 255))
+            if ns.get_width() > 125:
+                ns = pygame.transform.smoothscale(ns, (125, ns.get_height()))
+            self._cached_hud_name_key = char_name
+            self._cached_hud_name_surf = ns
+        self.screen.blit(self._cached_hud_name_surf, (card_x + 35, card_y + 8))
 
         # Percentage / status badge on top right
         pct = int((completed / max(1, tot_st)) * 100) if tot_st > 0 else 0
@@ -3436,8 +3491,17 @@ class Quarter3:
         if self.time_up_dialog_active:
             self.draw_time_up_dialog()
 
-        # Draw Objectives HUD Box at the bottom center of the screen
-        if self.is_quiz_map:
+        # Draw Objectives HUD Box at the bottom center of the screen (hidden while puzzle/modal overlays are open)
+        _puzzle_or_modal = (
+            self.quiz_state not in (0, 6)
+            or getattr(self, 'fraction_match_active', False)
+            or getattr(self, 'fraction_bakery_active', False)
+            or getattr(self, 'solar_array_puzzle_active', False)
+            or getattr(self, 'guardian_skeleton_state', 0) in (2, 3)
+            or self.time_up_dialog_active
+            or self.pause_menu.is_paused
+        )
+        if self.is_quiz_map and not _puzzle_or_modal:
             box_w, box_h = 640, 96
             box_x = (self.width - box_w) // 2
             box_y = self.height - box_h - 12
@@ -4404,9 +4468,15 @@ class Quarter3:
             self.warp_out_active = True
             self.warp_out_timer = self.warp_out_duration
         else:
-            # Tier 1: Complete stations 1-5, build world structures, teleport player directly to Skeleton Guardian, and open dialog
-            self.quiz_station_index = 6
-            self.current_question_index = 5
+            # Tier 1: Complete all active stations, build world structures, teleport player directly to Skeleton Guardian, and open dialog
+            tot_st = getattr(self, 'active_station_count', len(getattr(self, 'quiz_questions', [])))
+            self.quiz_station_index = tot_st + 1
+            self.current_question_index = tot_st
+            if hasattr(self, 'answered_stations'):
+                self.answered_stations = set(range(1, tot_st + 1))
+            if hasattr(self, 'station_npcs'):
+                for s in self.station_npcs.values():
+                    s["answered"] = True
             if hasattr(self, 'station_npc_info'):
                 for s in self.station_npc_info.values():
                     s["answered"] = True
@@ -4528,6 +4598,34 @@ class Quarter3:
                 res = self.victory_card.handle_click(event.pos)
                 if res:
                     return "blocked"
+
+        # Physical Keyboard Typing in Identification Question Mode (State 1):
+        # Must run BEFORE pause_menu ('P'), SPACE/RETURN/E, and 'I' shortcuts so typing words works cleanly.
+        _is_ident_typing = (
+            not self.pause_menu.is_paused
+            and self.quiz_state == 1
+            and hasattr(self, 'quiz_questions')
+            and 0 <= self.current_question_index < len(self.quiz_questions)
+            and isinstance(self.quiz_questions[self.current_question_index], dict)
+            and self.quiz_questions[self.current_question_index].get("q_type") == "identification"
+        )
+        if _is_ident_typing and event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_ESCAPE:
+                self.quiz_state = 0
+                self.eliminated_choices.clear()
+                self.ident_input_text = ""
+                self.station_attempts[self.quiz_station_index] = 0
+                return "handled"
+            elif event.key == pygame.K_BACKSPACE:
+                self.ident_input_text = self.ident_input_text[:-1]
+                return "handled"
+            elif event.key in [pygame.K_RETURN, pygame.K_KP_ENTER]:
+                self.submit_identification_answer()
+                return "handled"
+            elif event.unicode and (event.unicode.isalnum() or event.unicode in "/+ -"):
+                if len(self.ident_input_text) < 14:
+                    self.ident_input_text += event.unicode
+                return "handled"
 
         if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
             if getattr(self, 'fraction_match_active', False) or getattr(self, 'fraction_bakery_active', False) or getattr(self, 'solar_array_puzzle_active', False):
@@ -6283,20 +6381,14 @@ class Quarter3:
         cls_txt = self.get_ui_font(12, bold=True).render("Back to Desert [Esc]", True, (241, 245, 249))
         self.screen.blit(cls_txt, cls_txt.get_rect(center=cls_rect.center))
 
-    def draw_fraction_match(self):
+    def draw_fraction_match(self, skip_dim=False):
         """Renders the single-round 4-Card Sun Temple Fraction Match using 100% pre-baked surfaces."""
         if not getattr(self, 'fraction_match_slots', None) or getattr(self, '_fraction_match_panel_surf', None) is None:
             self.init_fraction_match()
 
         # 1. Cached Dim Overlay (.convert() + set_alpha)
-        if getattr(self, '_fraction_match_dim_overlay', None) is None or self._fraction_match_dim_overlay.get_size() != (self.width, self.height):
-            s = pygame.Surface((self.width, self.height))
-            s.fill((10, 15, 29))
-            if pygame.display.get_surface() is not None:
-                s = s.convert()
-            s.set_alpha(230)
-            self._fraction_match_dim_overlay = s
-        self.screen.blit(self._fraction_match_dim_overlay, (0, 0))
+        if not skip_dim:
+            self.screen.blit(self._ensure_q3_puzzle_dim(), (0, 0))
 
         # 2. Pre-baked Main Modal Panel
         panel_r = self.fraction_match_panel_rect
@@ -6345,10 +6437,22 @@ class Quarter3:
             self.screen.blit(st_surf, (px + (panel_r.w - st_surf.get_width()) // 2, py + 317))
 
         # 7. Unplaced Visual Shape Cards in Bottom Tray
+        sh_cache = getattr(self, '_fm_card_shadow_cache', None)
+        if sh_cache is None:
+            sh_cache = {}
+            self._fm_card_shadow_cache = sh_cache
         for piece in self.fraction_match_pieces:
             if not piece["is_placed"] and piece is not dragged_piece:
                 ix, iy = int(piece["x"]), int(piece["y"])
-                pygame.draw.rect(self.screen, (6, 10, 20), (ix + 3, iy + 4, piece["w"], piece["h"]), border_radius=10)
+                pw, ph = piece["w"], piece["h"]
+                sh = sh_cache.get((pw, ph))
+                if sh is None:
+                    sh = pygame.Surface((pw, ph), pygame.SRCALPHA)
+                    pygame.draw.rect(sh, (6, 10, 20), (0, 0, pw, ph), border_radius=10)
+                    if pygame.display.get_surface() is not None:
+                        sh = sh.convert_alpha()
+                    sh_cache[(pw, ph)] = sh
+                self.screen.blit(sh, (ix + 3, iy + 4))
                 if selected_piece is piece:
                     c_surf = piece["selected_surf"]
                 elif piece["rect"].collidepoint(cur):
@@ -6375,7 +6479,15 @@ class Quarter3:
         # 9. Active Dragged Card (Rendered on Top)
         if dragged_piece is not None:
             dx, dy = int(dragged_piece["x"]), int(dragged_piece["y"])
-            pygame.draw.rect(self.screen, (6, 10, 20), (dx + 6, dy + 6, dragged_piece["w"], dragged_piece["h"]), border_radius=10)
+            pw, ph = dragged_piece["w"], dragged_piece["h"]
+            sh = sh_cache.get((pw, ph))
+            if sh is None:
+                sh = pygame.Surface((pw, ph), pygame.SRCALPHA)
+                pygame.draw.rect(sh, (6, 10, 20), (0, 0, pw, ph), border_radius=10)
+                if pygame.display.get_surface() is not None:
+                    sh = sh.convert_alpha()
+                sh_cache[(pw, ph)] = sh
+            self.screen.blit(sh, (dx + 6, dy + 6))
             self.screen.blit(dragged_piece["hover_surf"], (dx, dy))
 
         # 10. Snap Sparkle Particles
@@ -6384,13 +6496,13 @@ class Quarter3:
             r = max(1, int(sp["rad"] * life_pct))
             pygame.draw.circle(self.screen, sp["color"], (int(sp["x"]), int(sp["y"])), r)
 
-    def draw_fraction_bakery(self):
+    def draw_fraction_bakery(self, skip_dim=False):
         """Backwards-compatible alias for Sun Temple Fraction Match rendering."""
-        self.draw_fraction_match()
+        self.draw_fraction_match(skip_dim=skip_dim)
 
-    def draw_solar_array_puzzle(self):
+    def draw_solar_array_puzzle(self, skip_dim=False):
         """Backwards-compatible alias for Sun Temple Fraction Match rendering."""
-        self.draw_fraction_match()
+        self.draw_fraction_match(skip_dim=skip_dim)
 
     def wrap_text(self, text, font, max_width):
         from core.font_manager import wrap_multiline_text
@@ -6618,6 +6730,7 @@ class Quarter3:
     def cleanup(self):
         self._bg_map_surface = None
         self._fg_obstacles_surface = None
+        self._puzzle_backdrop_surf = None
         self._fraction_match_panel_surf = None
         self._fraction_match_dim_overlay = None
         if hasattr(self, '_fm_btn_surfs'):

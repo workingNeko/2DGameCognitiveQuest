@@ -147,6 +147,11 @@ class Quarter2:
         self.currency_hovered_piece = None
         self.currency_hovered_slot = None
         self.currency_sparkles = []
+        self._currency_panel_surf = None
+        self._currency_panel_key = None
+        self._puzzle_backdrop_surf = None
+        self._currency_btn_cache = {}
+        self._currency_shadow_cache = {}
 
         # Visual Effects & Dust Footsteps
         self.dust_particles = DustParticleSystem(max_particles=30)
@@ -2741,11 +2746,14 @@ class Quarter2:
             if retry_rect.collidepoint(pos):
                 self.stage_time_remaining = 600.0
                 self.time_up_dialog_active = False
+                s_num = getattr(self, 'summative_num', 1)
+                self.cleanup()
                 from screens.quarter2 import Quarter2
-                self.main_menu.quarter2 = Quarter2(self.screen, self.main_menu, self.map_name)
+                self.main_menu.quarter2 = Quarter2(self.screen, self.main_menu, self.map_name, summative_num=s_num)
                 return
             elif exit_rect.collidepoint(pos):
                 self.time_up_dialog_active = False
+                self.cleanup()
                 from screens.stageselect import StageSelect
                 self.main_menu.current_screen = "stage_select"
                 self.main_menu.stage_select = StageSelect(self.screen, self.main_menu)
@@ -2836,13 +2844,14 @@ class Quarter2:
                 return
             return
 
-        # Check clicking directly on the Knight Guardian
-        if getattr(self, 'npc_knight_found', False) and not getattr(self, 'currency_puzzle_active', False):
+        # Check clicking directly on the Knight Guardian (strictly during exploration)
+        if self.quiz_state == 0 and getattr(self, 'npc_knight_found', False) and not getattr(self, 'currency_puzzle_active', False):
             kx_screen = (self.npc_knight_tile_x * TILE_SIZE - self.camera_x) * ZOOM
             ky_screen = (self.npc_knight_tile_y * TILE_SIZE - self.camera_y) * ZOOM
             k_rect = pygame.Rect(kx_screen, ky_screen, TILE_SIZE * ZOOM, TILE_SIZE * ZOOM).inflate(32, 32)
             if k_rect.collidepoint(pos):
-                if self.quiz_station_index > 5 and not self.currency_puzzle_solved:
+                tot_st = getattr(self, 'active_station_count', len(self.quiz_questions))
+                if self.quiz_station_index > tot_st and not self.currency_puzzle_solved:
                     self.guardian_knight_state = 2
                     box_w, box_h = 660, 320
                     box_x = (self.width - box_w) // 2
@@ -2851,8 +2860,7 @@ class Quarter2:
                     if getattr(self, 'coin_clink', None):
                         self.coin_clink.play()
                     return
-                elif self.quiz_station_index <= 5:
-                    tot_st = getattr(self, 'active_station_count', len(self.quiz_questions))
+                elif self.quiz_station_index <= tot_st:
                     self.banner_text = "KNIGHT GUARDIAN"
                     self.banner_sub = f"Solve all {tot_st} barrio math stall(s) first before taking my Currency Trial!"
                     self.banner_timer = 4.0
@@ -3073,8 +3081,17 @@ class Quarter2:
         if self.pause_menu.is_paused:
             return
 
-        # 10-Minute Stage Timer (frozen during Cognitive Puzzles or Pause)
-        if not getattr(self, 'completed', False) and not self.time_up_dialog_active and not self.state_machine.is_cognitive_puzzle():
+        # 10-Minute Stage Timer (frozen during Cognitive Puzzles, Pause, Victory Card, Warp, or Instructions)
+        _instr_open = bool(getattr(self, 'instruction_modal', None) and getattr(self.instruction_modal, 'is_visible', False))
+        _vc_open = bool(hasattr(self, 'victory_card') and self.victory_card.active)
+        if (
+            not getattr(self, 'completed', False)
+            and not self.time_up_dialog_active
+            and not self.state_machine.is_cognitive_puzzle()
+            and not _instr_open
+            and not _vc_open
+            and not getattr(self, 'warp_out_active', False)
+        ):
             self.stage_time_remaining = max(0.0, self.stage_time_remaining - dt)
             if self.stage_time_remaining <= 60.0 and not getattr(self, 'timer_warning_played', False):
                 self.timer_warning_played = True
@@ -3113,8 +3130,10 @@ class Quarter2:
                     for k, v in self.first_attempt_correct.items()
                     if not v and str(k).isdigit() and 0 <= int(k) - 1 < len(self.quiz_questions) and self.quiz_questions[int(k) - 1].get("id")
                 ]
-                from db.save_system import mark_quarter_completed
-                mark_quarter_completed(self.main_menu, "quarter2", score=score, percentage=percentage, total_questions=total_questions, summative_num=s_num, missed_ids=missed_ids, correct_answers=correct_answers)
+                if not getattr(self, 'completed', False):
+                    self.completed = True
+                    from db.save_system import mark_quarter_completed
+                    mark_quarter_completed(self.main_menu, "quarter2", score=score, percentage=percentage, total_questions=total_questions, summative_num=s_num, missed_ids=missed_ids, correct_answers=correct_answers)
                 self.victory_card.show(total_questions=total_questions, correct_first_try=correct_answers, score=score)
             return
 
@@ -3192,6 +3211,7 @@ class Quarter2:
                     self.quiz_state = 1
                     self.selected_choice_index = -1
                     self.eliminated_choices.clear()
+                    self.station_attempts[self.quiz_station_index] = 0
                     self.wrong_feedback_msg = ""
                     self.current_question_index = self.quiz_station_index - 1
                     if getattr(self, 'coin_clink', None):
@@ -3571,6 +3591,11 @@ class Quarter2:
         self.currency_drag_offset_x = 0
         self.currency_drag_offset_y = 0
         self.currency_sparkles = []
+        self._currency_panel_surf = None
+        self._currency_panel_key = None
+        self._puzzle_backdrop_surf = None
+        self._currency_btn_cache = {}
+        self._currency_shadow_cache = {}
 
         # Obtain randomized pool of 5 Philippine Currency items for this map & playthrough
         pool = get_randomized_quarter2_currency_pool(self.map_name, num_items=5)
@@ -3742,88 +3767,150 @@ class Quarter2:
             else:
                 self.release_dragged_currency_piece()
 
-    def draw_currency_matching_puzzle(self):
+    def _ensure_currency_puzzle_caches(self, panel_w, panel_h):
+        has_disp = pygame.display.get_surface() is not None
+        slot_sig = tuple((s["id"], s["rect"].w, s["rect"].h) for s in self.currency_puzzle_slots)
+        panel_key = (panel_w, panel_h, slot_sig)
+
+        if getattr(self, '_currency_panel_surf', None) is None or getattr(self, '_currency_panel_key', None) != panel_key:
+            # Include +6px outer drop shadow inside pre-baked panel surface
+            surf = pygame.Surface((panel_w + 6, panel_h + 6), pygame.SRCALPHA)
+            pygame.draw.rect(surf, (0, 0, 0, 150), (6, 6, panel_w, panel_h), border_radius=16)
+            dialog_rect = pygame.Rect(0, 0, panel_w, panel_h)
+            pygame.draw.rect(surf, (15, 23, 42), dialog_rect, border_radius=16)
+            pygame.draw.rect(surf, (218, 165, 32), dialog_rect, 3, border_radius=16)
+            pygame.draw.rect(surf, (255, 215, 0), dialog_rect.inflate(-6, -6), 1, border_radius=12)
+
+            h_font = self.get_ui_font(22, bold=True)
+            sub_font = self.get_ui_font(13)
+            h_surf = h_font.render("PHILIPPINE CURRENCY MATCHING TRIAL", True, (255, 215, 0))
+            surf.blit(h_surf, h_surf.get_rect(center=(panel_w // 2, 32)))
+
+            sub_text = "Drag each Philippine Banknote and Coin to its matching monetary denomination value slot!"
+            sub_surf = sub_font.render(sub_text, True, (203, 213, 225))
+            surf.blit(sub_surf, sub_surf.get_rect(center=(panel_w // 2, 62)))
+
+            pygame.draw.line(surf, (71, 85, 105), (30, 82), (panel_w - 30, 82), 1)
+
+            tray_lbl_font = self.get_ui_font(12, bold=True)
+            tray_lbl = tray_lbl_font.render("CURRENCY TRAY (DRAG & DROP TO MATCHING DENOMINATION SLOT)", True, (251, 191, 36))
+            surf.blit(tray_lbl, (32, 300))
+
+            if has_disp:
+                try:
+                    surf = surf.convert_alpha()
+                except Exception:
+                    pass
+            self._currency_panel_surf = surf
+            self._currency_panel_key = panel_key
+
+            # Pre-bake empty and matched card surfaces for each slot
+            label_font = self.get_ui_font(13, bold=True)
+            sub_label_font = self.get_ui_font(11, bold=True)
+            stat_font = self.get_ui_font(10)
+            match_font = self.get_ui_font(10, bold=True)
+
+            for slot in self.currency_puzzle_slots:
+                sw, sh = slot["rect"].w, slot["rect"].h
+                accent_col = slot["color"]
+                name_lines = self.wrap_text(slot["name"], sub_label_font, sw - 16)[:2]
+
+                for is_m in (False, True):
+                    card = pygame.Surface((sw, sh), pygame.SRCALPHA)
+                    bg_col = (20, 35, 30) if is_m else (24, 32, 47)
+                    border_col = (34, 197, 94) if is_m else (100, 116, 139)
+                    border_w = 3 if is_m else 2
+                    pygame.draw.rect(card, bg_col, (0, 0, sw, sh), border_radius=12)
+                    pygame.draw.rect(card, border_col, (0, 0, sw, sh), border_w, border_radius=12)
+
+                    h_bar_rect = pygame.Rect(4, 4, sw - 8, 30)
+                    pygame.draw.rect(card, (15, 23, 42), h_bar_rect, border_radius=8)
+                    pygame.draw.rect(card, accent_col, h_bar_rect, 1, border_radius=8)
+
+                    val_surf = label_font.render(slot["value_text"], True, accent_col)
+                    card.blit(val_surf, (12, 9))
+
+                    type_surf = stat_font.render(slot["type"].upper(), True, (203, 213, 225))
+                    card.blit(type_surf, (h_bar_rect.right - type_surf.get_width() - 8, 11))
+
+                    ny = 38
+                    for nl in name_lines:
+                        nl_surf = sub_label_font.render(nl, True, (255, 255, 255))
+                        card.blit(nl_surf, (8, ny))
+                        ny += 16
+
+                    if is_m:
+                        match_badge = match_font.render("MATCHED", True, (74, 222, 128))
+                        card.blit(match_badge, (sw // 2 - match_badge.get_width() // 2, sh - 22))
+                    else:
+                        drop_box = pygame.Rect(8, 68, sw - 16, sh - 78)
+                        pygame.draw.rect(card, (30, 41, 59), drop_box, border_radius=8)
+                        pygame.draw.rect(card, (71, 85, 105), drop_box, 1, border_radius=8)
+                        drop_lbl = stat_font.render("Drop Piece Here", True, (148, 163, 184))
+                        card.blit(drop_lbl, drop_lbl.get_rect(center=drop_box.center))
+
+                    if has_disp:
+                        try:
+                            card = card.convert_alpha()
+                        except Exception:
+                            pass
+                    slot["matched_surf" if is_m else "empty_surf"] = card
+
+    def _get_currency_shadow(self, w, h, alpha):
+        cache = getattr(self, '_currency_shadow_cache', None)
+        if cache is None:
+            cache = {}
+            self._currency_shadow_cache = cache
+        key = (w, h, alpha)
+        s = cache.get(key)
+        if s is None:
+            s = pygame.Surface((w, h), pygame.SRCALPHA)
+            pygame.draw.rect(s, (0, 0, 0, alpha), (0, 0, w, h), border_radius=8)
+            if pygame.display.get_surface() is not None:
+                try:
+                    s = s.convert_alpha()
+                except Exception:
+                    pass
+            cache[key] = s
+        return s
+
+    def _get_currency_btn_surf(self, key, w, h, label, bg_col, border_col, txt_col, font_size=13, border_w=1, radius=8):
+        cache = getattr(self, '_currency_btn_cache', None)
+        if cache is None:
+            cache = {}
+            self._currency_btn_cache = cache
+        surf = cache.get(key)
+        if surf is None:
+            surf = pygame.Surface((w, h), pygame.SRCALPHA)
+            pygame.draw.rect(surf, bg_col, (0, 0, w, h), border_radius=radius)
+            pygame.draw.rect(surf, border_col, (0, 0, w, h), border_w, border_radius=radius)
+            txt = self.get_ui_font(font_size, bold=True).render(label, True, txt_col)
+            surf.blit(txt, txt.get_rect(center=(w // 2, h // 2)))
+            if pygame.display.get_surface() is not None:
+                try:
+                    surf = surf.convert_alpha()
+                except Exception:
+                    pass
+            cache[key] = surf
+        return surf
+
+    def draw_currency_matching_puzzle(self, skip_dim=False):
         """Renders the Philippine Currency Matching Puzzle modal dialog"""
-        self._blit_cached_overlay((10, 15, 29, 230))
+        if not skip_dim:
+            self._blit_cached_overlay((10, 15, 29, 230))
 
         panel_w = min(1140, self.width - 60)
         panel_h = min(620, self.height - 50)
         panel_x = (self.width - panel_w) // 2
         panel_y = (self.height - panel_h) // 2
 
-        # Outer Shadow & Card
-        pygame.draw.rect(self.screen, (0, 0, 0, 150), (panel_x + 6, panel_y + 6, panel_w, panel_h), border_radius=16)
-        dialog_rect = pygame.Rect(panel_x, panel_y, panel_w, panel_h)
-        pygame.draw.rect(self.screen, (15, 23, 42), dialog_rect, border_radius=16)
-        pygame.draw.rect(self.screen, (218, 165, 32), dialog_rect, 3, border_radius=16)
-        pygame.draw.rect(self.screen, (255, 215, 0), dialog_rect.inflate(-6, -6), 1, border_radius=12)
+        self._ensure_currency_puzzle_caches(panel_w, panel_h)
+        self.screen.blit(self._currency_panel_surf, (panel_x, panel_y))
 
-        # Header Title
-        h_font = self.get_ui_font(22, bold=True)
-        sub_font = self.get_ui_font(13)
-        h_surf = h_font.render("PHILIPPINE CURRENCY MATCHING TRIAL", True, (255, 215, 0))
-        self.screen.blit(h_surf, h_surf.get_rect(center=(panel_x + panel_w // 2, panel_y + 32)))
-
-        sub_text = "Drag each Philippine Banknote and Coin to its matching monetary denomination value slot!"
-        sub_surf = sub_font.render(sub_text, True, (203, 213, 225))
-        self.screen.blit(sub_surf, sub_surf.get_rect(center=(panel_x + panel_w // 2, panel_y + 62)))
-
-        # Section Divider
-        pygame.draw.line(self.screen, (71, 85, 105), (panel_x + 30, panel_y + 82), (panel_x + panel_w - 30, panel_y + 82), 1)
-
-        # Draw Target Slots (Top Row)
-        label_font = self.get_ui_font(13, bold=True)
-        sub_label_font = self.get_ui_font(11, bold=True)
-        stat_font = self.get_ui_font(10)
-
+        # Draw Target Slots (Top Row - pre-baked surfaces)
         for slot in self.currency_puzzle_slots:
-            s_rect = slot["rect"]
-            is_matched = slot["matched"]
-            accent_col = slot["color"]
-
-            # Slot background card
-            bg_col = (20, 35, 30) if is_matched else (24, 32, 47)
-            border_col = (34, 197, 94) if is_matched else (100, 116, 139)
-            border_w = 3 if is_matched else 2
-
-            pygame.draw.rect(self.screen, bg_col, s_rect, border_radius=12)
-            pygame.draw.rect(self.screen, border_col, s_rect, border_w, border_radius=12)
-
-            # Slot Header Accent Bar
-            h_bar_rect = pygame.Rect(s_rect.x + 4, s_rect.y + 4, s_rect.w - 8, 30)
-            pygame.draw.rect(self.screen, (15, 23, 42), h_bar_rect, border_radius=8)
-            pygame.draw.rect(self.screen, accent_col, h_bar_rect, 1, border_radius=8)
-
-            val_surf = label_font.render(slot["value_text"], True, accent_col)
-            self.screen.blit(val_surf, (h_bar_rect.x + 8, h_bar_rect.y + 5))
-
-            type_surf = stat_font.render(slot["type"].upper(), True, (203, 213, 225))
-            self.screen.blit(type_surf, (h_bar_rect.right - type_surf.get_width() - 8, h_bar_rect.y + 7))
-
-            # Full Name Label
-            name_lines = self.wrap_text(slot["name"], sub_label_font, s_rect.w - 16)
-            ny = s_rect.y + 38
-            for nl in name_lines[:2]:
-                nl_surf = sub_label_font.render(nl, True, (255, 255, 255))
-                self.screen.blit(nl_surf, (s_rect.x + 8, ny))
-                ny += 16
-
-            if is_matched and slot["matched_item"]:
-                # Draw small matched badge
-                match_badge = self.get_ui_font(10, bold=True).render("MATCHED", True, (74, 222, 128))
-                self.screen.blit(match_badge, (s_rect.centerx - match_badge.get_width() // 2, s_rect.bottom - 22))
-            else:
-                # Dashed Drop Target Box
-                drop_box = pygame.Rect(s_rect.x + 8, s_rect.y + 68, s_rect.w - 16, s_rect.h - 78)
-                pygame.draw.rect(self.screen, (30, 41, 59), drop_box, border_radius=8)
-                pygame.draw.rect(self.screen, (71, 85, 105), drop_box, 1, border_radius=8)
-                drop_lbl = stat_font.render("Drop Piece Here", True, (148, 163, 184))
-                self.screen.blit(drop_lbl, drop_lbl.get_rect(center=drop_box.center))
-
-        # Tray Header Label
-        tray_lbl_font = self.get_ui_font(12, bold=True)
-        tray_lbl = tray_lbl_font.render("CURRENCY TRAY (DRAG & DROP TO MATCHING DENOMINATION SLOT)", True, (251, 191, 36))
-        self.screen.blit(tray_lbl, (panel_x + 32, panel_y + 300))
+            is_m = bool(slot["matched"] and slot["matched_item"])
+            self.screen.blit(slot["matched_surf" if is_m else "empty_surf"], slot["rect"].topleft)
 
         # Draw Placed Pieces (inside their matched slots)
         for piece in self.currency_puzzle_pieces:
@@ -3833,23 +3920,22 @@ class Quarter2:
         # Draw Unplaced Pieces in Tray
         for piece in self.currency_puzzle_pieces:
             if not piece["is_placed"] and piece != self.dragged_currency_piece:
-                p_rect = pygame.Rect(piece["x"], piece["y"], piece["w"], piece["h"])
-                is_hovered = p_rect.collidepoint(self.cursor_pos)
+                px, py, pw, ph = int(piece["x"]), int(piece["y"]), piece["w"], piece["h"]
+                is_hovered = (px <= self.cursor_pos[0] < px + pw) and (py <= self.cursor_pos[1] < py + ph)
 
-                # Draw subtle pedestal shadow
-                pygame.draw.rect(self.screen, (0, 0, 0, 80), (piece["x"] + 3, piece["y"] + 3, piece["w"], piece["h"]), border_radius=8)
-                self.screen.blit(piece["token_surf"], (piece["x"], piece["y"]))
+                self.screen.blit(self._get_currency_shadow(pw, ph, 80), (px + 3, py + 3))
+                self.screen.blit(piece["token_surf"], (px, py))
 
                 if is_hovered:
-                    pygame.draw.rect(self.screen, (255, 215, 0), (piece["x"] - 2, piece["y"] - 2, piece["w"] + 4, piece["h"] + 4), 2, border_radius=8)
+                    pygame.draw.rect(self.screen, (255, 215, 0), (px - 2, py - 2, pw + 4, ph + 4), 2, border_radius=8)
 
         # Draw Dragged Piece (on top of everything)
         if self.dragged_currency_piece:
             dp = self.dragged_currency_piece
-            # Glowing outline & shadow
-            pygame.draw.rect(self.screen, (0, 0, 0, 120), (dp["x"] + 6, dp["y"] + 6, dp["w"], dp["h"]), border_radius=8)
-            self.screen.blit(dp["token_surf"], (dp["x"], dp["y"]))
-            pygame.draw.rect(self.screen, (255, 215, 0), (dp["x"] - 2, dp["y"] - 2, dp["w"] + 4, dp["h"] + 4), 2, border_radius=8)
+            dpx, dpy, dpw, dph = int(dp["x"]), int(dp["y"]), dp["w"], dp["h"]
+            self.screen.blit(self._get_currency_shadow(dpw, dph, 120), (dpx + 6, dpy + 6))
+            self.screen.blit(dp["token_surf"], (dpx, dpy))
+            pygame.draw.rect(self.screen, (255, 215, 0), (dpx - 2, dpy - 2, dpw + 4, dph + 4), 2, border_radius=8)
 
         # Draw Sparkle Particles
         for sp in self.currency_sparkles:
@@ -3858,25 +3944,34 @@ class Quarter2:
             pygame.draw.circle(self.screen, sp["color"], (int(sp["x"]), int(sp["y"])), r)
 
         # Bottom Controls
-        # 1. Reset Button
-        btn_font = self.get_ui_font(13, bold=True)
-        r_hov = self.currency_puzzle_reset_btn_rect.collidepoint(self.cursor_pos)
-        pygame.draw.rect(self.screen, (51, 65, 85) if r_hov else (30, 41, 59), self.currency_puzzle_reset_btn_rect, border_radius=8)
-        pygame.draw.rect(self.screen, (203, 213, 225) if r_hov else (100, 116, 139), self.currency_puzzle_reset_btn_rect, 1, border_radius=8)
-        r_txt = btn_font.render("Reset Tray", True, (241, 245, 249))
-        self.screen.blit(r_txt, r_txt.get_rect(center=self.currency_puzzle_reset_btn_rect.center))
+        r_rect = self.currency_puzzle_reset_btn_rect
+        r_hov = r_rect.collidepoint(self.cursor_pos)
+        self.screen.blit(
+            self._get_currency_btn_surf(
+                ("reset", r_hov), r_rect.w, r_rect.h, "Reset Tray",
+                (51, 65, 85) if r_hov else (30, 41, 59),
+                (203, 213, 225) if r_hov else (100, 116, 139),
+                (241, 245, 249),
+            ),
+            r_rect.topleft,
+        )
 
-        # 2. Continue / Unlock Button (Only if all placed)
+        # Continue / Unlock Button (Only if all placed)
         if self.currency_puzzle_all_placed:
-            pulse = (math.sin(pygame.time.get_ticks() * 0.008) + 1) * 0.5
-            c_hov = self.currency_puzzle_continue_btn_rect.collidepoint(self.cursor_pos)
-            bg_col = (255, 215, 0) if c_hov else (22, 163, 74)
-            txt_col = (15, 23, 42) if c_hov else (255, 255, 255)
-
-            pygame.draw.rect(self.screen, bg_col, self.currency_puzzle_continue_btn_rect, border_radius=10)
-            pygame.draw.rect(self.screen, (255, 255, 255), self.currency_puzzle_continue_btn_rect, int(2 + pulse * 2), border_radius=10)
-            c_txt = self.get_ui_font(14, bold=True).render("Unlock Portal >>", True, txt_col)
-            self.screen.blit(c_txt, c_txt.get_rect(center=self.currency_puzzle_continue_btn_rect.center))
+            c_rect = self.currency_puzzle_continue_btn_rect
+            c_hov = c_rect.collidepoint(self.cursor_pos)
+            self.screen.blit(
+                self._get_currency_btn_surf(
+                    ("unlock", c_hov), c_rect.w, c_rect.h, "Unlock Portal >>",
+                    (255, 215, 0) if c_hov else (22, 163, 74),
+                    (255, 255, 255),
+                    (15, 23, 42) if c_hov else (255, 255, 255),
+                    font_size=14, border_w=2, radius=10,
+                ),
+                c_rect.topleft,
+            )
+            if (self.frame_counter // 16) % 2 == 0:
+                pygame.draw.rect(self.screen, (255, 255, 255), c_rect.inflate(4, 4), 2, border_radius=11)
 
     def draw_knight_guardian(self):
         """Draws the Knight Portal Guardian with interactive indicator and direction"""
@@ -4621,7 +4716,57 @@ class Quarter2:
     # ============================================================
     # DRAW
     # ============================================================
+    def _draw_q2_post_puzzle_overlays(self):
+        # Instruction Modal overlay (Top priority learning modal)
+        if getattr(self, 'instruction_modal', None) and self.instruction_modal.is_visible:
+            self.instruction_modal.draw(self.cursor_pos)
+
+        # Time's Up modal dialog if timer expired
+        if self.time_up_dialog_active:
+            self.draw_time_up_dialog()
+
+        # In-Game Universal Pause Modal
+        if self.pause_menu.is_paused:
+            self.pause_menu.draw_modal(self.cursor_pos)
+
+        # Draw Celebration Particles
+        if hasattr(self, 'celebration_particles'):
+            self.celebration_particles.draw(self.screen)
+
+        # Draw 3-Star Victory Report Card Modal
+        if hasattr(self, 'victory_card') and self.victory_card.active:
+            self.victory_card.draw(self.cursor_pos)
+
+        # Draw smooth seamless warp-out transition overlay
+        if self.warp_out_active:
+            progress = max(0.0, min(1.0, 1.0 - (self.warp_out_timer / self.warp_out_duration)))
+            if not hasattr(self, '_warp_overlay_surf') or self._warp_overlay_surf.get_size() != (self.width, self.height):
+                self._warp_overlay_surf = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
+            self._warp_overlay_surf.fill((254, 243, 199, int(progress * 255)))
+            center = (self.width // 2, self.height // 2)
+            max_r = int(math.hypot(self.width, self.height) / 2)
+            r = int(progress * max_r)
+            if r > 0:
+                pygame.draw.circle(self._warp_overlay_surf, (255, 215, 0, int((1.0 - progress) * 230)), center, r, max(3, int(10 * ZOOM)))
+            self.screen.blit(self._warp_overlay_surf, (0, 0))
+
     def draw(self):
+        is_puzzle = (
+            getattr(self, 'guardian_knight_state', 0) != 2
+            and self.quiz_state not in (1, 2, 3, 4, 5)
+            and (self.state_machine.is_cognitive_puzzle() or getattr(self, 'currency_puzzle_active', False))
+        )
+        if not is_puzzle:
+            self._puzzle_backdrop_surf = None
+        elif getattr(self, '_puzzle_backdrop_surf', None) is not None and self._puzzle_backdrop_surf.get_size() == (self.width, self.height):
+            if getattr(self, 'greeting_dialog', None) and self.greeting_dialog.is_visible:
+                self.greeting_dialog.hide()
+            self.screen.blit(self._puzzle_backdrop_surf, (0, 0))
+            self.pause_menu.draw_button(self.cursor_pos)
+            self.draw_currency_matching_puzzle(skip_dim=True)
+            self._draw_q2_post_puzzle_overlays()
+            return
+
         self.screen.fill((10, 14, 23))
 
         start_col = max(0, int(self.camera_x / TILE_SIZE) - 2)
@@ -5001,9 +5146,15 @@ class Quarter2:
         elif self.state_machine.is_cognitive_puzzle() or getattr(self, 'currency_puzzle_active', False):
             if getattr(self, 'greeting_dialog', None):
                 self.greeting_dialog.hide()
-            if self.state_machine.should_dim_world():
-                self.state_machine.render_dim_overlay(self.screen, alpha=160)
-            self.draw_currency_matching_puzzle()
+            self._blit_cached_overlay((10, 15, 29, 230))
+            snap = self.screen.copy()
+            if pygame.display.get_surface() is not None:
+                try:
+                    snap = snap.convert()
+                except Exception:
+                    pass
+            self._puzzle_backdrop_surf = snap
+            self.draw_currency_matching_puzzle(skip_dim=True)
 
         # Proximity NPC Greeting Dialog (MUTUALLY EXCLUSIVE: only during exploration when no modal/dialog is open)
         instr_visible = getattr(self, 'instruction_modal', None) and self.instruction_modal.is_visible
@@ -5018,38 +5169,7 @@ class Quarter2:
             else:
                 self.greeting_dialog.draw(self.cursor_pos)
 
-        # Instruction Modal overlay (Top priority learning modal)
-        if getattr(self, 'instruction_modal', None) and self.instruction_modal.is_visible:
-            self.instruction_modal.draw(self.cursor_pos)
-
-        # Time's Up modal dialog if timer expired
-        if self.time_up_dialog_active:
-            self.draw_time_up_dialog()
-
-        # In-Game Universal Pause Modal
-        if self.pause_menu.is_paused:
-            self.pause_menu.draw_modal(self.cursor_pos)
-
-        # Draw Celebration Particles
-        if hasattr(self, 'celebration_particles'):
-            self.celebration_particles.draw(self.screen)
-
-        # Draw 3-Star Victory Report Card Modal
-        if hasattr(self, 'victory_card') and self.victory_card.active:
-            self.victory_card.draw(self.cursor_pos)
-
-        # Draw smooth seamless warp-out transition overlay
-        if self.warp_out_active:
-            progress = max(0.0, min(1.0, 1.0 - (self.warp_out_timer / self.warp_out_duration)))
-            if not hasattr(self, '_warp_overlay_surf') or self._warp_overlay_surf.get_size() != (self.width, self.height):
-                self._warp_overlay_surf = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
-            self._warp_overlay_surf.fill((254, 243, 199, int(progress * 255)))
-            center = (self.width // 2, self.height // 2)
-            max_r = int(math.hypot(self.width, self.height) / 2)
-            r = int(progress * max_r)
-            if r > 0:
-                pygame.draw.circle(self._warp_overlay_surf, (255, 215, 0, int((1.0 - progress) * 230)), center, r, max(3, int(10 * ZOOM)))
-            self.screen.blit(self._warp_overlay_surf, (0, 0))
+        self._draw_q2_post_puzzle_overlays()
 
     def draw_character_completion_status_hud(self):
         """Draws character question completion status card at top-left of the game interface."""
@@ -5098,13 +5218,16 @@ class Quarter2:
         pygame.draw.circle(self.screen, (254, 240, 138), (av_cx, av_cy - 3), 4)
         pygame.draw.arc(self.screen, (254, 240, 138), (av_cx - 6, av_cy + 1, 12, 10), 0, math.pi, 2)
 
-        # Character / Student Name
+        # Character / Student Name (cached scaled surface so long names never smoothscale every frame)
         char_name = getattr(self, 'player_name', 'Student')
-        name_font = self.get_ui_font(12, bold=True)
-        name_surf = name_font.render(char_name, True, (255, 255, 255))
-        if name_surf.get_width() > 125:
-            name_surf = pygame.transform.smoothscale(name_surf, (125, name_surf.get_height()))
-        self.screen.blit(name_surf, (card_x + 35, card_y + 8))
+        if getattr(self, '_cached_hud_name_key', None) != char_name or getattr(self, '_cached_hud_name_surf', None) is None:
+            name_font = self.get_ui_font(12, bold=True)
+            ns = name_font.render(char_name, True, (255, 255, 255))
+            if ns.get_width() > 125:
+                ns = pygame.transform.smoothscale(ns, (125, ns.get_height()))
+            self._cached_hud_name_key = char_name
+            self._cached_hud_name_surf = ns
+        self.screen.blit(self._cached_hud_name_surf, (card_x + 35, card_y + 8))
 
         # Percentage / status badge on top right
         pct = int((completed / max(1, tot_st)) * 100) if tot_st > 0 else 0
@@ -5408,12 +5531,14 @@ class Quarter2:
             self.warp_out_active = True
             self.warp_out_timer = self.warp_out_duration
         else:
-            # Tier 1: Complete stalls 1-5, build Bahay Kubo, teleport player directly to Knight Guardian, and open dialog
-            self.quiz_station_index = 6
-            self.current_question_index = 5
+            # Tier 1: Complete all active stalls, build Bahay Kubo, teleport player directly to Knight Guardian, and open dialog
+            tot_st = getattr(self, 'active_station_count', len(getattr(self, 'quiz_questions', [])))
+            self.quiz_station_index = tot_st + 1
+            self.current_question_index = tot_st
             if hasattr(self, 'station_npc_info'):
                 for s in self.station_npc_info.values():
                     s["answered"] = True
+                    s["cleared"] = True
                     
             if self.map_name == "map5.txt":
                 self.kubo_built = True
@@ -5595,6 +5720,7 @@ class Quarter2:
                     self.quiz_state = 1
                     self.selected_choice_index = -1
                     self.eliminated_choices.clear()
+                    self.station_attempts[self.quiz_station_index] = 0
                     self.wrong_feedback_msg = ""
                     self.current_question_index = self.quiz_station_index - 1
                     self.sync_ui_state()
@@ -5640,17 +5766,24 @@ class Quarter2:
                     elif self.quiz_state in [3, 4]:
                         tot_st = getattr(self, 'active_station_count', len(self.quiz_questions))
                         current_st = self.quiz_station_index
+                        if hasattr(self, 'station_npc_info') and current_st in self.station_npc_info:
+                            self.station_npc_info[current_st]["cleared"] = True
+                            self.station_npc_info[current_st]["answered"] = True
                         if self.map_name == "map5.txt" and tot_st > 0:
                             target_kubo = max(1, min(5, int(round(current_st * 5.0 / float(tot_st)))))
                             self.kubo_pieces_collected = target_kubo
                             self.trigger_kubo_pan_sequence(target_kubo)
 
-                        if self.quiz_station_index < tot_st:
-                            self.quiz_station_index += 1
+                        unanswered = [
+                            sid for sid in range(1, tot_st + 1)
+                            if not self.station_npc_info.get(sid, {}).get("cleared", False)
+                        ]
+                        if unanswered:
+                            self.quiz_station_index = unanswered[0]
                             self.current_question_index = self.quiz_station_index - 1
                             self.quiz_state = 0
                         else:
-                            self.quiz_station_index = 6
+                            self.quiz_station_index = tot_st + 1
                             self.current_question_index = tot_st
                             self.quiz_state = 0
                             self.guardian_knight_state = 1
@@ -5810,6 +5943,12 @@ class Quarter2:
     def cleanup(self):
         self._bg_map_surface = None
         self._fg_obstacles_surface = None
+        self._puzzle_backdrop_surf = None
+        self._currency_panel_surf = None
+        if hasattr(self, '_currency_btn_cache'):
+            self._currency_btn_cache.clear()
+        if hasattr(self, '_currency_shadow_cache'):
+            self._currency_shadow_cache.clear()
         if hasattr(self, '_scaled_tile_cache'):
             self._scaled_tile_cache.clear()
         if hasattr(self, '_scaled_sprite_cache'):

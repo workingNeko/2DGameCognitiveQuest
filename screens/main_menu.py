@@ -115,11 +115,12 @@ class MainMenu:
         self.click_ready = False
         self.popup_state = None
         self.update_manager = UpdateManager(local_version=APP_VERSION)
-        try:
-            # Silent asynchronous background check on launch to detect new releases
-            self.update_manager.check_for_updates()
-        except Exception:
-            pass
+        if os.environ.get("SDL_VIDEODRIVER") != "dummy" and os.environ.get("UNITTEST_MODE") != "1":
+            try:
+                # Silent asynchronous background check on launch to detect new releases
+                self.update_manager.check_for_updates()
+            except Exception:
+                pass
         self.update_check_btn_rect = None
         self.update_download_btn_rect = None
         self.update_cancel_btn_rect = None
@@ -735,7 +736,8 @@ class MainMenu:
 
             except Exception:
                 pass
-            time.sleep(0.001)
+            # Yield 3ms CPU slice on dual-core AMD A4-6300 APU so MediaPipe does not starve Pygame rendering
+            time.sleep(0.003)
 
     def update_gesture(self):
         """Update gesture detection - Instant read from threaded worker with 60 FPS continuous interpolation"""
@@ -1039,7 +1041,27 @@ class MainMenu:
             return
 
         # Check cloud status badge click (Manual Re-sync / Diagnostic)
-        if self.get_cloud_status_geometry().collidepoint(pos):
+        # Never swallow gesture clicks when a child screen modal/quiz/pause overlay is open.
+        _child_modal_open = False
+        if self.current_screen == "student_select" and self.student_select:
+            _child_modal_open = bool(getattr(self.student_select, 'show_confirm_modal', False))
+        elif self.current_screen in ("stage_select", "stageselect") and self.stage_select:
+            _child_modal_open = bool(
+                getattr(self.stage_select, 'summative_modal_active', False)
+                or getattr(self.stage_select, 'grand_finale_active', False)
+                or getattr(self.stage_select, 'portal_transition_active', False)
+            )
+        elif self.current_screen in ("tutorial", "quarter1", "quarter2", "quarter3", "quarter4"):
+            _cs = getattr(self, self.current_screen, None)
+            if _cs is not None:
+                _pm = getattr(_cs, 'pause_menu', None)
+                _child_modal_open = bool(
+                    (_pm and getattr(_pm, 'is_paused', False))
+                    or getattr(_cs, 'quiz_state', 0) > 0
+                    or getattr(_cs, 'demo_video_active', False)
+                    or getattr(_cs, 'intro_dialog_open', False)
+                )
+        if not _child_modal_open and self.get_cloud_status_geometry().collidepoint(pos):
             if hasattr(self, 'audio_manager') and self.audio_manager:
                 self.audio_manager.play_sfx("click")
             lock = getattr(self, '_cloud_probe_lock', None)
@@ -2008,7 +2030,14 @@ class MainMenu:
         self.cloud_monitor_running = False
         from db.save_system import save_student_progress
         save_student_progress(self)
-        
+
+        cam_thread = getattr(self, 'camera_thread', None)
+        if cam_thread is not None and cam_thread.is_alive():
+            try:
+                cam_thread.join(timeout=1.5)
+            except Exception:
+                pass
+
         if self.stage_select:
             self.stage_select.cleanup()
         if self.quarter1:
@@ -2024,6 +2053,7 @@ class MainMenu:
                 self.cap.release()
             except Exception:
                 pass
+            self.cap = None
         cv2.destroyAllWindows()
         pygame.quit()
         raise SystemExit
@@ -2055,6 +2085,12 @@ class MainMenu:
 
         self.camera_running = False
         self.cloud_monitor_running = False
+        cam_thread = getattr(self, 'camera_thread', None)
+        if cam_thread is not None and cam_thread.is_alive():
+            try:
+                cam_thread.join(timeout=1.5)
+            except Exception:
+                pass
         try:
             from db.save_system import save_student_progress, flush_pending_async_saves
             save_student_progress(self)
@@ -2075,6 +2111,7 @@ class MainMenu:
                 self.cap.release()
             except Exception:
                 pass
+            self.cap = None
         try:
             cv2.destroyAllWindows()
         except Exception:
@@ -2224,7 +2261,7 @@ class MainMenu:
             self.update_manager.apply_update(on_before_exit=self._prepare_for_update_exit)
 
     def set_screen(self, new_screen):
-        """Update display surface reference across all screens when window/display context is restored."""
+        """Update display surface reference and dimensions across all screens when window/display context changes."""
         if new_screen is None or new_screen is self.screen:
             return
         self.screen = new_screen
@@ -2235,13 +2272,30 @@ class MainMenu:
             obj = getattr(self, attr, None)
             if obj and hasattr(obj, 'screen'):
                 obj.screen = new_screen
+                if hasattr(obj, 'width'):
+                    obj.width = self.w
+                if hasattr(obj, 'height'):
+                    obj.height = self.h
+                if hasattr(obj, 'lol_camera') and obj.lol_camera and hasattr(obj.lol_camera, 'set_viewport'):
+                    try:
+                        obj.lol_camera.set_viewport(self.w, self.h)
+                    except Exception:
+                        pass
 
     def clear_input_states(self):
-        """Reset gesture hold counters, navigation targets, and input states when window loses focus (e.g. Alt+Tab)."""
+        """Reset gesture hold counters, navigation targets, and input/drag states when window loses focus (e.g. Alt+Tab)."""
         self.fist_start_time = 0
         self.peace_start_time = 0
+        self.click_ready = False
+        self.peace_ready = False
         self.mouse_active = False
         self.current_gesture = "NO HAND"
+        if hasattr(self, 'student_select') and self.student_select:
+            self.student_select.is_mouse_dragging = False
+            self.student_select.is_scrollbar_dragging = False
+            self.student_select.is_gesture_dragging = False
+            self.student_select.is_actively_scrolling = False
+            self.student_select._fist_click_triggered = False
         if hasattr(self, 'stage_select') and self.stage_select:
             self.stage_select.click_dest = None
             self.stage_select.path = []
@@ -2253,16 +2307,17 @@ class MainMenu:
         for q_attr in ('quarter1', 'quarter2', 'quarter3', 'quarter4', 'tutorial'):
             q_screen = getattr(self, q_attr, None)
             if q_screen:
-                if hasattr(q_screen, 'fist_start_time'):
-                    q_screen.fist_start_time = 0
-                if hasattr(q_screen, 'fist_closed'):
-                    q_screen.fist_closed = False
-                if hasattr(q_screen, 'click_dest'):
-                    q_screen.click_dest = None
+                for attr_zero in ('fist_start_time',):
+                    if hasattr(q_screen, attr_zero):
+                        setattr(q_screen, attr_zero, 0)
+                for attr_false in ('fist_closed', 'moving', '_fist_click_triggered', 'mouse_drag_active'):
+                    if hasattr(q_screen, attr_false):
+                        setattr(q_screen, attr_false, False)
+                for attr_none in ('click_dest', 'dragged_piece', 'dragged_currency_piece', 'dragged_fraction_piece', 'dragged_key', 'dragged_addition_piece'):
+                    if hasattr(q_screen, attr_none):
+                        setattr(q_screen, attr_none, None)
                 if hasattr(q_screen, 'path'):
                     q_screen.path = []
-                if hasattr(q_screen, 'moving'):
-                    q_screen.moving = False
                 if hasattr(q_screen, 'lol_camera') and q_screen.lol_camera:
                     q_screen.lol_camera.is_middle_dragging = False
 
@@ -2290,16 +2345,32 @@ class MainMenu:
             pygame.key.set_mods(0)
             return
 
+        # Allow StudentSelect F5 refresh to reach StudentSelect instead of triggering dev_cheats.complete_stage
+        _skip_dev_cheats = (
+            event.type == pygame.KEYDOWN
+            and event.key == pygame.K_F5
+            and self.current_screen == "student_select"
+        )
         # Developer Cheats & Debug Navigation Suite (F1-F8, Ctrl+S, Ctrl+N, Ctrl+W, Ctrl+P, Ctrl+A, U)
-        if hasattr(self, 'dev_cheats') and self.dev_cheats.handle_event(event, self):
+        if not _skip_dev_cheats and hasattr(self, 'dev_cheats') and self.dev_cheats.handle_event(event, self):
             return
 
-        # Global audio & camera hotkeys (bypass when typing text input in active screens)
+        # Global audio & camera hotkeys (bypass when typing text input or answering C in Tutorial quiz)
         if event.type == pygame.KEYDOWN:
+            _q3 = getattr(self, "quarter3", None)
+            _q3_typing = False
+            if self.current_screen == "quarter3" and _q3 is not None and getattr(_q3, "quiz_state", 0) == 1:
+                _qs = getattr(_q3, "quiz_questions", None) or []
+                _qidx = getattr(_q3, "current_question_index", 0)
+                if 0 <= _qidx < len(_qs) and isinstance(_qs[_qidx], dict) and _qs[_qidx].get("q_type") == "identification":
+                    _q3_typing = True
+            _tut_quiz = (
+                self.current_screen == "tutorial"
+                and getattr(self, "tutorial", None) is not None
+                and getattr(self.tutorial, "quiz_state", 0) == 1
+            )
             _typing_active = (
-                (self.current_screen == "quarter3" and getattr(self, "quarter3", None) is not None
-                 and getattr(self.quarter3, "quiz_state", 0) == 1
-                 and getattr(self.quarter3, "q_type", "") == "identification")
+                _q3_typing
                 or (self.current_screen == "student_select" and getattr(self, "student_select", None) is not None
                     and getattr(self.student_select, "search_active", False))
             )
@@ -2313,7 +2384,7 @@ class MainMenu:
                 elif event.key == pygame.K_RIGHTBRACKET:
                     self.audio_manager.set_music_volume(self.audio_manager.music_volume + 0.1)
                     return
-                elif event.key == pygame.K_c and not (pygame.key.get_mods() & pygame.KMOD_CTRL):
+                elif event.key == pygame.K_c and not _tut_quiz and not (pygame.key.get_mods() & pygame.KMOD_CTRL):
                     self.show_camera_overlay = not getattr(self, 'show_camera_overlay', False)
                     return
 
@@ -2360,6 +2431,9 @@ class MainMenu:
                         box_x = (self.w - box_w) // 2
                         box_y = (self.h - box_h) // 2
                         self.handle_popup_click((box_x + 80, box_y + 195))
+                    elif self.popup_state == "confirm_menu":
+                        from db.save_system import show_saving_and_exit
+                        show_saving_and_exit(self)
                 elif event.key == pygame.K_n:
                     self.popup_state = None
                     if hasattr(self, 'audio_manager'):
@@ -2381,6 +2455,8 @@ class MainMenu:
                     self.confirm_exit_game()
                 elif event.key in [pygame.K_u, pygame.K_F8, pygame.K_F9] or (event.key == pygame.K_b and bool(pygame.key.get_mods() & (pygame.KMOD_CTRL | pygame.KMOD_SHIFT))):
                     if self.selected_student:
+                        if not isinstance(getattr(self, 'last_stage_select_data', None), dict):
+                            self.last_stage_select_data = {}
                         current_lifted = self.last_stage_select_data.get("barriers_lifted", False)
                         self.last_stage_select_data["barriers_lifted"] = not current_lifted
                         if not current_lifted:
@@ -2585,37 +2661,35 @@ class MainMenu:
         self.draw_multiple_hands_warning()
 
     def draw_multiple_hands_warning(self):
-        """Draws an eye-catching, zero-allocation warning banner at top-center when multiple hands are detected."""
-        if not getattr(self, 'multiple_hands_detected', False):
-            return
+        """Draws warning banner when multiple hands are detected, plus optional C-key camera preview overlay."""
+        if getattr(self, 'multiple_hands_detected', False):
+            w, h = 540, 38
+            x = (self.w - w) // 2
+            y = 62
 
-        w, h = 540, 38
-        x = (self.w - w) // 2
-        y = 62
+            if not hasattr(self, '_multiple_hands_surf') or self._multiple_hands_surf is None:
+                surf = pygame.Surface((w, h), pygame.SRCALPHA)
+                surf.fill((185, 28, 28, 235))  # Vivid red-orange warning alert
+                pygame.draw.rect(surf, (254, 202, 202), (0, 0, w, h), 2, border_radius=10)
 
-        if not hasattr(self, '_multiple_hands_surf') or self._multiple_hands_surf is None:
-            surf = pygame.Surface((w, h), pygame.SRCALPHA)
-            surf.fill((185, 28, 28, 235))  # Vivid red-orange warning alert
-            pygame.draw.rect(surf, (254, 202, 202), (0, 0, w, h), 2, border_radius=10)
+                font = pygame.font.SysFont("Comic Sans MS", 13, bold=True)
+                txt = font.render("[!] MULTIPLE HANDS DETECTED - PLEASE USE 1 HAND ONLY", True, (255, 255, 255))
+                surf.blit(txt, ((w - txt.get_width()) // 2, (h - txt.get_height()) // 2))
 
-            font = pygame.font.SysFont("Comic Sans MS", 13, bold=True)
-            txt = font.render("[!] MULTIPLE HANDS DETECTED - PLEASE USE 1 HAND ONLY", True, (255, 255, 255))
-            surf.blit(txt, ((w - txt.get_width()) // 2, (h - txt.get_height()) // 2))
+                if pygame.display.get_surface() is not None:
+                    try:
+                        surf = surf.convert_alpha()
+                    except Exception:
+                        pass
+                self._multiple_hands_surf = surf
 
-            if pygame.display.get_surface() is not None:
-                try:
-                    surf = surf.convert_alpha()
-                except Exception:
-                    pass
-            self._multiple_hands_surf = surf
+            # Pulsing gold border for dynamic visibility without allocation
+            pulse_val = 0.5 + 0.5 * math.sin(time.time() * 6.0)
+            border_col = (int(245 + 10 * pulse_val), int(158 + 40 * pulse_val), 11)
+            self.screen.blit(self._multiple_hands_surf, (x, y))
+            pygame.draw.rect(self.screen, border_col, (x, y, w, h), 2, border_radius=10)
 
-        # Pulsing gold border for dynamic visibility without allocation
-        pulse_val = 0.5 + 0.5 * math.sin(time.time() * 6.0)
-        border_col = (int(245 + 10 * pulse_val), int(158 + 40 * pulse_val), 11)
-        self.screen.blit(self._multiple_hands_surf, (x, y))
-        pygame.draw.rect(self.screen, border_col, (x, y, w, h), 2, border_radius=10)
-
-        # Only draw live raw video stream when camera preview is enabled (toggle with C key)
+        # Draw live camera preview independently whenever enabled via C key
         if getattr(self, 'show_camera_overlay', False) and self.camera_frame is not None:
             cur_fid = getattr(self, 'latest_frame_id', -1)
             if getattr(self, '_cached_cam_fid', -2) != cur_fid or not hasattr(self, '_cached_cam_surf'):
@@ -2701,15 +2775,15 @@ class MainMenu:
         dot_cx = badge_rect.x + 14
         dot_cy = badge_rect.y + badge_rect.height // 2
         glow_r = int(6 * pulse)
-        # Soft outer aura (reuse cached aura buffer)
-        aura_dim = glow_r * 2 + 4
-        if not hasattr(self, '_cloud_aura_surf') or self._cloud_aura_surf.get_size() != (aura_dim, aura_dim):
-            self._cloud_aura_surf = pygame.Surface((aura_dim, aura_dim), pygame.SRCALPHA)
+        # Soft outer aura (fixed max-size cached buffer so breathing pulse never reallocates)
+        aura_max = 16
+        if not hasattr(self, '_cloud_aura_surf') or self._cloud_aura_surf.get_size() != (aura_max, aura_max):
+            self._cloud_aura_surf = pygame.Surface((aura_max, aura_max), pygame.SRCALPHA)
         aura_surf = self._cloud_aura_surf
         aura_surf.fill((0, 0, 0, 0))
         aura_col = (*dot_col, int(60 * pulse))
-        pygame.draw.circle(aura_surf, aura_col, (glow_r + 2, glow_r + 2), glow_r)
-        self.screen.blit(aura_surf, (dot_cx - glow_r - 2, dot_cy - glow_r - 2))
+        pygame.draw.circle(aura_surf, aura_col, (aura_max // 2, aura_max // 2), max(1, glow_r))
+        self.screen.blit(aura_surf, (dot_cx - aura_max // 2, dot_cy - aura_max // 2))
         # Solid center dot
         pygame.draw.circle(self.screen, dot_col, (dot_cx, dot_cy), 4)
 
