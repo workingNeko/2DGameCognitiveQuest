@@ -15,6 +15,7 @@ All notable **Changes & Improvements** and **Bug Fixes** for each version of **C
 - **Cached Font Transparency Preservation**: Fixed `SafeFont.render()` stripping `SDL_SRCALPHA` on `_TEXT_SURF_CACHE` hits by restoring per-surface alpha to `255` instead of `None`, preventing solid background boxes behind cached UI labels.
 - **Per-Frame Surface Allocation Leaks in Quarter 4**: Replaced per-frame `glow_surf` creation in the Lotus Raft Addition Puzzle and 4-tuple RGBA circle/rect draws in the Ancient Key Lock Puzzle with memoized `.convert_alpha()` surfaces.
 - **Modal & Warning Toast Layering Polish**: Ensured exploration HUD cards sit cleanly behind dimmed puzzle modals in Quarters 3–4 and suppressed in-world exploration warning toasts from overlapping active puzzle headers.
+- **Sequential Summative Unlock & Cloud Sync Protection (Terms 1–3)**: Fixed cloud sync wiping newly completed Summative 1 slots when cascade resets assign a new student DB PK or while background result uploads are still in flight, cancelled stale 30s async autosaves on slot completion, and kept partial-term `completed_quarters` flags `False` until all available summatives are mastered so Assessment 2–4 unlock and resume reliably across Terms 1, 2, and 3.
 
 ---
 

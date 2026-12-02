@@ -1988,8 +1988,8 @@ class StageSelect:
             except TypeError:
                 available_summs = list(db.get_available_summatives_for_term(term) or [])
 
-        from db.save_system import load_student_progress
-        student_id = getattr(self.main_menu, 'student_id', None)
+        from db.save_system import load_student_progress, _extract_student_id
+        student_id = _extract_student_id(self.main_menu) or getattr(self.main_menu, 'student_id', None)
         save_data = load_student_progress(student_id) or {}
         comp_summs = save_data.get("completed_summatives", {})
 

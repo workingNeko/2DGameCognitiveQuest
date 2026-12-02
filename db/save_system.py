@@ -252,6 +252,10 @@ def set_tutorial_completed(main_menu, student_id, completed=True):
     
     path = get_save_path(student_id)
     try:
+        # Cancel any queued periodic autosave from before stage completion so it cannot clobber this slot
+        with _ASYNC_QUEUE_LOCK:
+            _PENDING_ASYNC_SAVES.pop(path, None)
+            _PATH_GENERATIONS[path] = _PATH_GENERATIONS.get(path, 0) + 1
         atomic_save_json(path, save_data)
         print(f"[TUTORIAL] Tutorial completed status saved for student {student_id}: {completed}")
     except Exception as e:
@@ -340,6 +344,25 @@ def delete_student_progress(student_id, student_db_id=None, main_menu=None):
                     student_id=sid,
                     student_db_id=db_id
                 )
+                # Refresh student DB PK after cascade delete+recreate assigns a new auto-increment id
+                if sid:
+                    live_students = db.get_students(force_refresh=True) or []
+                    for st in live_students:
+                        st_code = str(st.get("studentId") or st.get("student_id") or "")
+                        if st_code == str(sid) and st.get("id") is not None:
+                            new_pk = st["id"]
+                            if main_menu and str(getattr(main_menu, "student_id", "")) == str(sid):
+                                main_menu.student_db_id = new_pk
+                                if isinstance(getattr(main_menu, "selected_student", None), dict):
+                                    main_menu.selected_student["id"] = new_pk
+                            clean_p = get_save_path(sid)
+                            if clean_p and os.path.exists(clean_p):
+                                cur_save = load_student_progress(sid)
+                                if isinstance(cur_save, dict) and isinstance(cur_save.get("selected_student"), dict):
+                                    if cur_save["selected_student"].get("id") != new_pk:
+                                        cur_save["selected_student"]["id"] = new_pk
+                                        atomic_save_json(clean_p, cur_save)
+                            break
                 print(f"[DB RESET] Purged past database records ({deleted_count} deleted) for student {t_ids}")
         except Exception as e:
             print(f"[WARN] Could not purge database records: {e}")
@@ -603,6 +626,10 @@ def mark_quarter_completed(main_menu, quarter_name, score=100, percentage=100.0,
     
     path = get_save_path(student_id)
     try:
+        # Cancel any queued periodic autosave from before stage completion so it cannot clobber this slot
+        with _ASYNC_QUEUE_LOCK:
+            _PENDING_ASYNC_SAVES.pop(path, None)
+            _PATH_GENERATIONS[path] = _PATH_GENERATIONS.get(path, 0) + 1
         atomic_save_json(path, save_data)
         print(f"[STAR] Slot '{slot_key}' ({slot_label}) marked as COMPLETED for student {student_id}! ({score} pts, {percentage:.1f}%) [Total: {cum_score} pts, {cum_prog}%]")
     except Exception as e:
@@ -1024,14 +1051,8 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
 
         sid_str = str(student_id or "")
         db_id = student_db_id
-        if not db_id and sid_str:
-            st_list = db.get_students() or []
-            for s in st_list:
-                if str(s.get("studentId") or s.get("student_id") or "") == sid_str:
-                    db_id = s.get("id")
-                    break
 
-        # Collect all student aliases (code, database ID, and variations)
+        # Collect all student aliases (code, pre-reset DB ID, and live DB primary key)
         target_sids = set()
         if sid_str:
             target_sids.add(sid_str)
@@ -1039,16 +1060,26 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
             target_sids.add(str(db_id))
 
         st_list = db.get_students() or []
+        matched_live_student = None
         for s in st_list:
             s_pk = str(s.get("id") or "")
             s_code = str(s.get("studentId") or s.get("student_id") or "")
-            if (db_id is not None and str(db_id) == s_pk) or (sid_str and sid_str in (s_pk, s_code)):
+            if (sid_str and sid_str == s_code) or (db_id is not None and str(db_id) == s_pk) or (sid_str and sid_str == s_pk):
                 if s_pk:
                     target_sids.add(s_pk)
                 if s_code:
                     target_sids.add(s_code)
-                if not db_id and s.get("id"):
-                    db_id = s.get("id")
+                if sid_str and sid_str == s_code and s.get("id") is not None:
+                    matched_live_student = s
+                elif not db_id and s.get("id") is not None:
+                    matched_live_student = s
+        if matched_live_student and matched_live_student.get("id") is not None:
+            # Always prefer live PK when cascade reset recreated the student row with a new id
+            db_id = matched_live_student["id"]
+            if main_menu and getattr(main_menu, "student_id", None) == sid_str:
+                main_menu.student_db_id = db_id
+                if isinstance(getattr(main_menu, "selected_student", None), dict):
+                    main_menu.selected_student["id"] = db_id
 
         saves_dir = "db/saves"
         matching_save_paths = set()
@@ -1086,11 +1117,12 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
         for r in cloud_results:
             r_sid = r.get("studentId") if r.get("studentId") is not None else r.get("student_id")
             match = False
-            if db_id is not None and db._same_student_id(r_sid, db_id):
-                match = True
-            elif sid_str and db._same_student_id(r_sid, sid_str):
-                match = True
-            elif sid_str and str(r.get("studentCode") or "") == sid_str:
+            if (
+                (r_sid is not None and str(r_sid).strip() in target_sids)
+                or (db_id is not None and db._same_student_id(r_sid, db_id))
+                or (sid_str and db._same_student_id(r_sid, sid_str))
+                or (sid_str and str(r.get("studentCode") or "") == sid_str)
+            ):
                 match = True
 
             if match:
@@ -1154,7 +1186,7 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
                             "recorded_date": cloud_date,
                         }
 
-                # Legacy quarter tracking
+                # Legacy quarter tracking: Term 1-3 only count as completed when ALL available summatives are done
                 if q_num in (1, 2, 3, 4):
                     prev = cloud_stages.get(q_num)
                     if prev is None or score >= int(prev.get("score", -1)):
@@ -1166,6 +1198,18 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
                             "timestamp": time.time(),
                             "recorded_date": cloud_date,
                         }
+
+        for q_num, qinfo in list(cloud_stages.items()):
+            if q_num in (1, 2, 3):
+                avail_s = [1]
+                try:
+                    avail_s = db.get_available_summatives_for_term(q_num) or [1]
+                except Exception:
+                    avail_s = [1]
+                qinfo["completed"] = all(
+                    isinstance(cloud_summatives.get(f"t{q_num}_s{s}"), dict) and cloud_summatives[f"t{q_num}_s{s}"].get("completed")
+                    for s in avail_s
+                )
 
         target_sid = sid_str or str(db_id)
         save_path = get_save_path(target_sid)
@@ -1235,12 +1279,46 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
         cloud_summ_keys = set(cloud_summatives.keys())
         deleted_q_nums = local_q_nums - cloud_q_nums
 
-        # Protect local progress from destructive deletion while offline uploads are still pending or in flight
+        # Protect local progress from destructive deletion while offline uploads, background POSTs, or cloud purges are in flight
         has_pending_offline = False
         try:
-            has_pending_offline = (db._count_pending_sync() > 0) or bool(getattr(db, '_is_syncing_offline', False))
+            in_flight_up = getattr(db, '_in_flight_uploads', 0)
+            in_flight_prg = getattr(db, '_in_flight_purges', 0)
+            has_pending_offline = (
+                (db._count_pending_sync() > 0)
+                or bool(getattr(db, '_is_syncing_offline', False))
+                or (isinstance(in_flight_up, int) and not isinstance(in_flight_up, bool) and in_flight_up > 0)
+                or (isinstance(in_flight_prg, int) and not isinstance(in_flight_prg, bool) and in_flight_prg > 0)
+            )
         except Exception:
             has_pending_offline = False
+
+        # Never wipe a summative finished within the last 20s while background upload may still be settling
+        now_ts = time.time()
+        if not has_pending_offline and isinstance(summ_dict, dict):
+            if any(
+                isinstance(sv, dict) and sv.get("completed") and (now_ts - float(sv.get("timestamp") or 0) < 20.0)
+                for sk, sv in summ_dict.items()
+                if sk not in cloud_summ_keys
+            ):
+                has_pending_offline = True
+
+        # Before wiping/purging anything local, bypass the 5s game_results memory cache cleanly once
+        if not has_pending_offline and not force_cloud_refresh and (
+            (len(cloud_q_nums) == 0 and len(cloud_summ_keys) == 0 and (len(local_q_nums) > 0 or len(summ_dict) > 0))
+            or (cloud_summ_keys and any(sk not in cloud_summ_keys for sk in summ_dict))
+        ):
+            return sync_student_with_cloud(student_id, student_db_id=db_id, main_menu=main_menu, force_cloud_refresh=True)
+
+        # Heal stale selected_student.id in local_save when live DB PK changed
+        if db_id is not None and isinstance(local_save.get("selected_student"), dict):
+            if local_save["selected_student"].get("id") != db_id:
+                local_save["selected_student"]["id"] = db_id
+                updated_pk_only = True
+            else:
+                updated_pk_only = False
+        else:
+            updated_pk_only = False
 
         # CASE 1: Cloud has ZERO records for this student, but local has completed stages
         # -> Student's progress was wiped / deleted on the webapp (ONLY when no offline sync is pending)!
@@ -1278,7 +1356,7 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
             return {"synced": True, "action": "reset_all", "deleted_stages": list(local_q_nums)}
 
         # CASE 2: Specific stage(s) deleted on webapp, or higher scores present on cloud
-        updated = False
+        updated = bool(updated_pk_only)
         deleted_keys = []
         if not has_pending_offline and deleted_q_nums:
             for qn in deleted_q_nums:
@@ -1305,7 +1383,7 @@ def sync_student_with_cloud(student_id, student_db_id=None, main_menu=None, forc
         for qn, qinfo in cloud_stages.items():
             k = f"quarter{qn}"
             prev = comp_dict.get(k)
-            if not isinstance(prev, dict) or not prev.get("completed") or int(qinfo["score"]) != int(prev.get("score", -1)):
+            if not isinstance(prev, dict) or bool(qinfo.get("completed")) != bool(prev.get("completed")) or int(qinfo["score"]) != int(prev.get("score", -1)):
                 comp_dict[k] = dict(qinfo)
                 updated = True
 

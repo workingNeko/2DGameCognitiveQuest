@@ -492,6 +492,9 @@ class Database:
         self._file_lock = threading.RLock()
         self._sync_lock = threading.RLock()
         self._is_syncing_offline = False
+        self._in_flight_uploads = 0
+        self._in_flight_purges = 0
+        self._inflight_lock = threading.Lock()
         self._restore_lock = threading.Lock()
         self._provision_lock = threading.Lock()
         self._offline_until = 0.0
@@ -724,8 +727,14 @@ class Database:
                 )
                 with _urlopen_resilient(post_req, timeout=8) as post_resp:
                     self._mark_online(post_resp)
-                    post_resp.read()
+                    body_txt = post_resp.read().decode("utf-8", errors="ignore")
                     if post_resp.status in (200, 201):
+                        try:
+                            created = json.loads(body_txt) if body_txt else None
+                            if isinstance(created, dict) and created.get("id") is not None:
+                                recreate_payload["_restored_id"] = created["id"]
+                        except Exception:
+                            pass
                         return True
             except urllib.error.HTTPError as he:
                 # 409 / duplicate PK means profile already exists on Vercel
@@ -916,6 +925,22 @@ class Database:
     # =====================================================
     # HEALTH & STUDENT ROSTER
     # =====================================================
+    def _adjust_inflight(self, attr, delta):
+        lock = getattr(self, "_inflight_lock", None)
+        if lock is None:
+            setattr(self, attr, max(0, getattr(self, attr, 0) + delta))
+            return
+        with lock:
+            setattr(self, attr, max(0, getattr(self, attr, 0) + delta))
+
+    def _has_in_flight_sync_work(self):
+        return (
+            self._count_pending_sync() > 0
+            or bool(getattr(self, "_is_syncing_offline", False))
+            or getattr(self, "_in_flight_uploads", 0) > 0
+            or getattr(self, "_in_flight_purges", 0) > 0
+        )
+
     def _count_pending_sync(self):
         q_path = self._pending_sync_path()
         p = self._read_json_file(q_path, [])
@@ -1765,8 +1790,12 @@ class Database:
             self._is_syncing_offline = False
             self._sync_lock.release()
 
-    def _resolve_updated_student_pk(self, numeric_student_id):
-        """If teacher deleted & re-added a student on Vercel (changing numeric PK), find their new PK via unambiguous local save."""
+    def _resolve_updated_student_pk(self, numeric_student_id, student_code=None):
+        """If teacher deleted & re-added a student on Vercel (changing numeric PK), find their new PK via student_code or local save."""
+        candidate_codes = set()
+        if student_code:
+            candidate_codes.add(str(student_code).strip())
+
         saves_dir = self._saves_dir_path()
         matched_saves = []
         if os.path.exists(saves_dir):
@@ -1778,7 +1807,6 @@ class Database:
                 if self._same_student_id(sel.get("id"), numeric_student_id):
                     matched_saves.append((sdata, sel))
 
-        candidate_codes = set()
         candidate_names = set()
         if len(matched_saves) == 1:
             sdata, sel = matched_saves[0]
@@ -1791,6 +1819,10 @@ class Database:
                 candidate_names.add(full_n.lower())
 
         live_students = self.get_students(force_refresh=True) or []
+        for s in live_students:
+            s_code = str(s.get("studentId") or s.get("student_id") or "")
+            if s_code and s_code in candidate_codes:
+                return s.get("id")
         for s in live_students:
             if self._same_student_id(s.get("id"), numeric_student_id):
                 return s.get("id")
@@ -1812,6 +1844,18 @@ class Database:
         if self._get_base_url() == BASE_URL and (os.environ.get("SDL_VIDEODRIVER") == "dummy" or os.environ.get("UNITTEST_MODE") == "1") and os.environ.get("LIVE_CLOUD_TEST") != "1":
             print(f"[TEST RUN] Headless test environment active (SDL_VIDEODRIVER=dummy). Skipping live cloud upload for student #{student_id}.")
             return True
+
+        self._adjust_inflight("_in_flight_uploads", 1)
+        try:
+            return self._save_game_result_inner(
+                student_id, score, total_questions, correct_answers, percentage, feedback, grade_level,
+                assessment_id=assessment_id, quarter=quarter, student_code=student_code, summative=summative,
+                missed_ids=missed_ids, remediated_ids=remediated_ids,
+            )
+        finally:
+            self._adjust_inflight("_in_flight_uploads", -1)
+
+    def _save_game_result_inner(self, student_id, score, total_questions, correct_answers, percentage, feedback, grade_level, assessment_id=None, quarter=None, student_code=None, summative=None, missed_ids=None, remediated_ids=None):
 
         numeric_student_id = student_id
         if isinstance(student_id, str) and student_id.isdigit():
@@ -1933,7 +1977,7 @@ class Database:
                 # Self-heal if student PK changed or was awaiting restore
                 if "foreign key" in err_body.lower() or "Failed to save game result" in err_body:
                     self._recover_pending_restores()
-                    resolved_pk = self._resolve_updated_student_pk(numeric_student_id)
+                    resolved_pk = self._resolve_updated_student_pk(numeric_student_id, student_code=student_code)
                     if resolved_pk is not None:
                         clean_payload["studentId"] = resolved_pk
                         clean_payload["student_id"] = resolved_pk
@@ -2021,6 +2065,7 @@ class Database:
             print(f"[DB RESET WARN] Could not acquire sync lock within timeout; queuing offline reset barrier safely.")
             self._record_student_reset_timestamp(target_ids)
             return 0
+        self._adjust_inflight("_in_flight_purges", 1)
         try:
             # 1. Locate student profile (live or cached) and run crash-safe online cascade reset
             try:
@@ -2110,6 +2155,7 @@ class Database:
             self.invalidate_memory_cache("grades")
             self.invalidate_memory_cache("game_results")
         finally:
+            self._adjust_inflight("_in_flight_purges", -1)
             if acquired:
                 self._sync_lock.release()
 
