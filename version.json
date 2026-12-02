@@ -1,7 +1,7 @@
 {
-  "version": "2.5.3",
-  "name": "Cognitive Maze v2.5.3 - Alt+Tab Crash Prevention, Cloud Sync Accuracy & Developer Cheats",
-  "notes": "Version 2.5.3: Resolves Alt+Tab crashes via borderless fullscreen display mode and exception boundaries; eliminates CPU burn when minimized via idle throttling; resets stuck key modifiers and gesture states on focus transitions; enforces strict web-app cloud question synchronization (locking empty assessment slots instead of falling back to Assessment 1, fixing unit title matching, and syncing Remedial lookups); adds F1-F8/Ctrl+S Developer Cheats HUD; separates fractional answered items from 100-point scaled score in Assessment Selection modal; auto-enters portals upon final puzzle completion; maintains 60 FPS on AMD A4-6300 hardware.",
-  "download_url": "https://github.com/workingNeko/2DGameCognitiveQuest/releases/tag/v2.5.3",
-  "date": "2026-11-18"
+  "version": "2.5.4",
+  "name": "Cognitive Maze v2.5.4 - AMD A4-6300 Puzzle 60 FPS Optimization & Reliability Overhaul",
+  "notes": "Version 2.5.4: Eliminates puzzle frame drops on AMD A4-6300 Dual-Core APUs (cutting puzzle render times by 62%-80% via single-pass frozen opaque world backdrop snapshots, pre-baked puzzle modal/slot/card surfaces, .convert_alpha() surface format alignment, zero per-frame Surface allocations while dragging, and 3ms camera-thread CPU slices); fixes SafeFont cached text transparency preservation; ships comprehensive 4-wave reliability & bug-fix overhaul across database/cloud sync, core UI/audio/auto-updater, menus/hub/tutorial, and Quarters 1-4.",
+  "download_url": "https://github.com/workingNeko/2DGameCognitiveQuest/releases/tag/v2.5.4",
+  "date": "2026-12-02"
 }
