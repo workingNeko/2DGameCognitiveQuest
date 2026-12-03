@@ -4,6 +4,16 @@ All notable **Changes & Improvements** and **Bug Fixes** for each version of **C
 
 ---
 
+## [v2.5.6] — 2026-12-03
+### Changes & Improvements
+- **Grade 2 Readability & Bold Typography**: Increased baseline font legibility for Grade 2 students (`grade2_font_size()`, `fit_font()`, and default bold weight for `>= 11pt` text in `core/font_manager.py`) across quizzes, dialogues, instructions, HUDs, cards, and settings while preserving crisp `< 11pt` badge digits.
+- **Responsive Scaled Containers (720p–1080p+)**: Added `get_ui_scale()` (`1.0×` at `1280×720` up to `1.5×` at `1920×1080`) paired with opt-in `get_scaled_font()` in `RPGQuizDialog`, `GBADialogueBox`, `InstructionModal`, `NPCGreetingDialog`, `InGamePauseMenu`, `VictoryReportCard`, `StageSelect` summative modal, `TutorialScreen` skip button, and Quarters 1–4 exploration HUDs so containers and fonts scale together without overflowing.
+
+### Bug Fixes
+- **Window & Container Overlap Prevention**: Kept default unscaled `get_font()` / `SysFont()` dimensions exact for fixed-pixel menu/table screens (`MainMenu`, `Settings`, `LeaderboardScreen`, `StudentSelect`, and puzzle boards), fixed `VictoryReportCard.show()` overwriting scaled button bounds with fixed `230px` rects, right-aligned the `MainMenu` `"Make fist to continue..."` prompt dynamically inside the dialogue box, and bounded `LeaderboardScreen` sync status text cleanly between the subtitle and Refresh button.
+
+---
+
 ## [v2.5.5] — 2026-12-02
 ### Changes & Improvements
 - **Offline Sync Recovery & Deduplication**: Added automatic student PK re-resolution on foreign-key errors during `Database.sync_offline_results()` without mutating snapshot signatures, and eliminated duplicate `_qid` entries when queued scores are upgraded in place.
