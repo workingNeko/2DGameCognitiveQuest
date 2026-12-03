@@ -118,7 +118,7 @@ class Quarter4:
         # NPC Instruction Modal & Proximity Greeting Dialog System
         self.instruction_modal = InstructionModal(self.screen, self.width, self.height)
         self.greeting_dialog = NPCGreetingDialog(self.screen, self.width, self.height)
-        self.guide_btn_rect = pygame.Rect(self.width - 256, 18, 110, 36)
+        self.guide_btn_rect = self.pause_menu.get_guide_btn_rect()
         self.fist_progress = 0.0
 
         # Dynamic Hierarchy Pathfinder & Starlight Visual Trail Guide
@@ -3362,7 +3362,10 @@ class Quarter4:
         completed = min(tot_st, len(self.answered_stations))
         is_all_done = (completed >= tot_st and tot_st > 0)
 
-        card_w, card_h = 240, 58
+        from core.font_manager import get_ui_scale, get_scaled_font
+        _qs = get_ui_scale(self.width, self.height)
+        _hud_names = ["Segoe UI", "Tahoma", "Verdana", "Calibri", "Arial", "Comic Sans MS"]
+        card_w, card_h = int(310 * _qs), int(72 * _qs)
         card_x = 18
         card_y = 16
 
@@ -3406,24 +3409,25 @@ class Quarter4:
         # Character / Student Name (cached scaled surface so long names never smoothscale every frame)
         char_name = getattr(self, 'player_name', 'Student')
         if getattr(self, '_cached_hud_name_key', None) != char_name or getattr(self, '_cached_hud_name_surf', None) is None:
-            name_font = self.get_ui_font(12, bold=True)
+            name_font = get_scaled_font(_hud_names, 12, bold=True, width=self.width, height=self.height)
             ns = name_font.render(char_name, True, (255, 255, 255))
-            if ns.get_width() > 125:
-                ns = pygame.transform.smoothscale(ns, (125, ns.get_height()))
+            max_nw = int(150 * _qs)
+            if ns.get_width() > max_nw:
+                ns = pygame.transform.smoothscale(ns, (max_nw, ns.get_height()))
             self._cached_hud_name_key = char_name
             self._cached_hud_name_surf = ns
-        self.screen.blit(self._cached_hud_name_surf, (card_x + 35, card_y + 8))
+        self.screen.blit(self._cached_hud_name_surf, (card_x + 35, card_y + int(7 * _qs)))
 
         # Percentage / status badge on top right
         pct = int((completed / max(1, tot_st)) * 100) if tot_st > 0 else 0
-        tag_font = self.get_ui_font(10, bold=True)
+        tag_font = get_scaled_font(_hud_names, 12, bold=True, width=self.width, height=self.height)
         tag_text = "✓ CLEARED" if is_all_done else f"{pct}%"
         tag_col = (74, 222, 128) if is_all_done else (254, 240, 138)
         tag_surf = tag_font.render(tag_text, True, tag_col)
-        self.screen.blit(tag_surf, tag_surf.get_rect(right=card_x + card_w - 12, centery=card_y + 17))
+        self.screen.blit(tag_surf, tag_surf.get_rect(right=card_x + card_w - 12, centery=card_y + int(17 * _qs)))
 
         # Questions Completed Line
-        q_font = self.get_ui_font(10, bold=True)
+        q_font = get_scaled_font(_hud_names, 12, bold=True, width=self.width, height=self.height)
         fac = getattr(self, 'first_attempt_correct', {})
         ans_set = getattr(self, 'answered_stations', set())
         correct_count = sum(1 for sid in range(1, tot_st + 1) if (sid in ans_set) and fac.get(sid, True))
@@ -3433,11 +3437,11 @@ class Quarter4:
         else:
             q_text = f"Questions Completed: {completed}/{tot_st}"
         q_surf = q_font.render(q_text, True, (203, 213, 225))
-        self.screen.blit(q_surf, (card_x + 12, card_y + 30))
+        self.screen.blit(q_surf, (card_x + 12, card_y + int(34 * _qs)))
 
         # Mini Progress bar
         bar_x = card_x + 12
-        bar_y = card_y + 46
+        bar_y = card_y + card_h - 12
         bar_w = card_w - 24
         bar_h = 5
         pygame.draw.rect(self.screen, (30, 41, 59), (bar_x, bar_y, bar_w, bar_h), border_radius=3)
@@ -3451,16 +3455,19 @@ class Quarter4:
     # DRAW UI
     # ============================================================
     def draw_ui(self):
+        from core.font_manager import get_ui_scale, get_scaled_font, fit_font
+        _hud_names = ["Segoe UI", "Tahoma", "Verdana", "Calibri", "Arial", "Comic Sans MS"]
         # Character Question Completion Status HUD Card (Top-Left)
         self.draw_character_completion_status_hud()
 
         # Draw HUD Guide Button
+        self.guide_btn_rect = self.pause_menu.get_guide_btn_rect()
         if getattr(self, 'guide_btn_rect', None):
             hov = self.guide_btn_rect.collidepoint(self.cursor_pos)
             bg = (30, 41, 59) if not hov else (51, 65, 85)
             pygame.draw.rect(self.screen, bg, self.guide_btn_rect, border_radius=8)
             pygame.draw.rect(self.screen, (251, 191, 36) if hov else (203, 213, 225), self.guide_btn_rect, 2, border_radius=8)
-            g_font = self.get_ui_font(12, bold=True)
+            g_font = get_scaled_font(_hud_names, 12, bold=True, width=self.width, height=self.height)
             g_text = g_font.render("[?] Guide", True, (251, 191, 36) if hov else (255, 255, 255))
             self.screen.blit(g_text, g_text.get_rect(center=self.guide_btn_rect.center))
 
@@ -3475,7 +3482,9 @@ class Quarter4:
             or self.pause_menu.is_paused
         )
         if self.is_quiz_map and not _q4_modal:
-            box_w, box_h = 640, 96
+            _qs = get_ui_scale(self.width, self.height)
+            box_w = min(self.width - 40, int(740 * _qs))
+            box_h = int(112 * _qs)
             box_x = (self.width - box_w) // 2
             box_y = self.height - box_h - 12
             
@@ -3518,13 +3527,13 @@ class Quarter4:
             pygame.draw.rect(self.screen, (51, 65, 85), (box_x + 2, box_y + 2, box_w - 4, box_h - 4), 1, border_radius=10)
             
             # Header title in Gold
-            title_font = get_font("Comic Sans MS", 13, bold=True)
+            title_font = get_scaled_font("Comic Sans MS", 13, bold=True, width=self.width, height=self.height)
             header_title = "★ REMEDIAL TRIAL & LOTUS RAFT" if getattr(self, 'is_map12', False) else "★ REMEDIAL STAGE OBJECTIVES"
             title_surf = title_font.render(header_title, True, (255, 215, 0))
             self.screen.blit(title_surf, (box_x + 16, box_y + 8))
 
             # Progress badge pills on top right (with prominent Wrong indicator if wrong answers exist)
-            pill_font = get_font("Comic Sans MS", 11, bold=True)
+            pill_font = get_scaled_font("Comic Sans MS", 11, bold=True, width=self.width, height=self.height)
             ph = 22
             py_pill = box_y + 7
             if wrong_count > 0:
@@ -3553,17 +3562,17 @@ class Quarter4:
                 self.screen.blit(pill_surf, pill_surf.get_rect(center=(px_pill + pw // 2, py_pill + ph // 2)))
             
             # Row 2: Dedicated Question / Sluice Status Track Row (supports up to 15 stations cleanly)
-            item_font = get_font("Comic Sans MS", 11, bold=True)
+            item_font = get_scaled_font("Comic Sans MS", 11, bold=True, width=self.width, height=self.height)
             st_lbl_text = "Sluices:" if getattr(self, 'is_map12', False) else "Keys:"
             st_lbl = item_font.render(st_lbl_text, True, (203, 213, 225))
             self.screen.blit(st_lbl, (box_x + 16, box_y + 36))
 
             if tot_st > 0:
-                p_font = get_font("Comic Sans MS", 9, bold=True)
+                p_font = get_scaled_font("Comic Sans MS", 9, bold=True, width=self.width, height=self.height)
                 pill_w = 23 if tot_st > 10 else 26
                 pill_h = 20
                 pill_gap = 4 if tot_st > 10 else 6
-                start_x = box_x + 95
+                start_x = box_x + 24 + st_lbl.get_width()
 
                 for s_idx in range(1, tot_st + 1):
                     is_done = s_idx in ans_set
@@ -3659,8 +3668,9 @@ class Quarter4:
                     else:
                         obj2 = "Double Doors Open! Step into portal to finish Remedial Stage!"
                     obj2_color = (34, 197, 94)
-            obj2_surf = item_font.render(obj2, True, obj2_color)
-            self.screen.blit(obj2_surf, (box_x + 16, box_y + 66))
+            obj2_font = fit_font("Comic Sans MS", obj2, box_w - 32, 11, min_size=10, bold=True, width=self.width, height=self.height)
+            obj2_surf = obj2_font.render(obj2, True, obj2_color)
+            self.screen.blit(obj2_surf, (box_x + 16, box_y + box_h - obj2_surf.get_height() - int(10 * _qs)))
 
         # Draw Tactical Radar Mini-Map (Bottom Right)
         modal_open = (

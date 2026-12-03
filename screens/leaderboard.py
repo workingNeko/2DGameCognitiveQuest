@@ -281,7 +281,8 @@ class LeaderboardScreen:
         self.screen.blit(title_surf, title_surf.get_rect(center=(self.width // 2, 28)))
 
         subtitle_surf = self.subtitle_font.render("Grade 2 Mathematics Student Rankings", True, (203, 213, 225))
-        self.screen.blit(subtitle_surf, subtitle_surf.get_rect(center=(self.width // 2, 54)))
+        subtitle_rect = subtitle_surf.get_rect(center=(self.width // 2, 54))
+        self.screen.blit(subtitle_surf, subtitle_rect)
 
         # 3. Top Action Buttons
         # Back Button
@@ -298,10 +299,13 @@ class LeaderboardScreen:
         r_txt = self.btn_font.render("REFRESH", True, (255, 255, 255))
         self.screen.blit(r_txt, r_txt.get_rect(center=self.refresh_btn_rect.center))
 
-        # Status toast
+        # Status toast (bounded between subtitle and Refresh button so long status strings never overlap the title)
         if time.time() < self.status_timer:
-            stat_surf = self.subtitle_font.render(self.status_message, True, (74, 222, 128))
-            self.screen.blit(stat_surf, (self.width - stat_surf.get_width() - 170, 28))
+            from core.font_manager import fit_font
+            stat_max_w = max(120, self.refresh_btn_rect.left - subtitle_rect.right - 28)
+            stat_font = fit_font(["Segoe UI", "Tahoma", "Calibri", "Arial"], self.status_message, stat_max_w, 14, min_size=10, scaled=False)
+            stat_surf = stat_font.render(self.status_message, True, (74, 222, 128))
+            self.screen.blit(stat_surf, stat_surf.get_rect(right=self.refresh_btn_rect.left - 14, centery=subtitle_rect.centery))
 
         # 4. HIGHEST GRADE STUDENT SPOTLIGHT BANNER ("Recent Grades" from Database)
         spotlight_w = min(1080, self.width - 80)

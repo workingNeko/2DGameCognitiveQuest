@@ -523,6 +523,50 @@ def _normalize_name(name):
     return str(name)
 
 
+def get_ui_scale(width=None, height=None):
+    """Scale factor (>= 1.0) so scaled fonts and panels stay proportional above 720p."""
+    if width is None or height is None:
+        surf = pygame.display.get_surface() if pygame.display.get_init() else None
+        w, h = surf.get_size() if surf is not None else (1280, 720)
+    else:
+        w, h = width, height
+    return max(1.0, min(1.5, min(w / 1280.0, h / 720.0)))
+
+
+def grade2_font_size(size, width=None, height=None):
+    """Maps raw sizes to a Grade 2 readable baseline and scales with viewport size."""
+    s = max(8, int(round(size)))
+    if s <= 10:
+        base = s
+    elif s <= 12:
+        base = 15
+    elif s <= 15:
+        base = s + 3
+    elif s <= 24:
+        base = s + 4
+    elif s <= 35:
+        base = s + 3
+    else:
+        base = s
+    return max(8, int(round(base * get_ui_scale(width, height))))
+
+
+def get_scaled_font(name="Comic Sans MS", size=16, bold=False, italic=False, width=None, height=None):
+    """Returns a Grade 2 scaled SafeFont for containers that also scale with viewport."""
+    return get_font(name, grade2_font_size(size, width=width, height=height), bold=bold, italic=italic)
+
+
+def fit_font(name, text, max_width, start_size, min_size=14, bold=False, italic=False, scaled=True, width=None, height=None):
+    """Returns the largest cached font <= start_size that fits text within max_width."""
+    clean = sanitize_text(text)
+    getter = (lambda sz: get_scaled_font(name, sz, bold=bold, italic=italic, width=width, height=height)) if scaled else (lambda sz: get_font(name, sz, bold=bold, italic=italic))
+    for sz in range(int(start_size), int(min_size) - 1, -1):
+        font = getter(sz)
+        if font is not None and font.size(clean)[0] <= max_width:
+            return font
+    return getter(min_size)
+
+
 def get_font(name="Comic Sans MS", size=16, bold=False, italic=False):
     """
     Retrieves a cached Pygame SafeFont instance.
@@ -538,7 +582,9 @@ def get_font(name="Comic Sans MS", size=16, bold=False, italic=False):
         except Exception:
             pass
 
-    key = (_normalize_name(name), int(size), bool(bold), bool(italic))
+    eff_size = int(size)
+    eff_bold = bool(bold) or (eff_size >= 11)
+    key = (_normalize_name(name), eff_size, eff_bold, bool(italic))
     font = _FONT_CACHE.get(key)
     if font is not None:
         return font
@@ -546,16 +592,16 @@ def get_font(name="Comic Sans MS", size=16, bold=False, italic=False):
     # Construct font
     try:
         if isinstance(name, str) and (name.endswith('.ttf') or name.endswith('.otf')):
-            font = SafeFont(name, int(size), bold=bold, italic=italic)
+            font = SafeFont(name, eff_size, bold=eff_bold, italic=italic)
         elif isinstance(name, (list, tuple)):
-            font = _cached_sysfont(list(name), int(size), bold=bold, italic=italic)
+            font = _cached_sysfont(list(name), eff_size, bold=eff_bold, italic=italic)
         elif name is not None:
-            font = _cached_sysfont(str(name), int(size), bold=bold, italic=italic)
+            font = _cached_sysfont(str(name), eff_size, bold=eff_bold, italic=italic)
         else:
-            font = SafeFont(None, int(size), bold=bold, italic=italic)
+            font = SafeFont(None, eff_size, bold=eff_bold, italic=italic)
     except Exception:
         try:
-            font = SafeFont(None, int(size), bold=bold, italic=italic)
+            font = SafeFont(None, eff_size, bold=eff_bold, italic=italic)
         except Exception:
             font = None
 
@@ -566,16 +612,18 @@ def get_font(name="Comic Sans MS", size=16, bold=False, italic=False):
 
 def _cached_sysfont(name, size, bold=False, italic=False, *args, **kwargs):
     """Cached drop-in replacement for pygame.font.SysFont using SafeFont."""
-    key = (_normalize_name(name), int(size), bool(bold), bool(italic))
+    eff_size = int(size)
+    eff_bold = bool(bold) or (eff_size >= 11)
+    key = (_normalize_name(name), eff_size, eff_bold, bool(italic))
     font = _FONT_CACHE.get(key)
     if font is None:
         try:
             if _ORIG_SYSFONT is not None:
-                font = _ORIG_SYSFONT(name, size, bold=bold, italic=italic, constructor=SafeFont)
+                font = _ORIG_SYSFONT(name, eff_size, bold=eff_bold, italic=italic, constructor=SafeFont)
             else:
-                font = SafeFont(None, int(size), bold=bold, italic=italic)
+                font = SafeFont(None, eff_size, bold=eff_bold, italic=italic)
         except Exception:
-            font = SafeFont(None, int(size), bold=bold, italic=italic)
+            font = SafeFont(None, eff_size, bold=eff_bold, italic=italic)
         _FONT_CACHE[key] = font
     return font
 

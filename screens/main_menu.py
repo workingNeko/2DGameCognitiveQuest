@@ -3056,8 +3056,8 @@ class MainMenu:
                 self.screen.blit(dialogue_text, (self.dialogue_box_x + 30, self.dialogue_box_y + 80))
 
                 continue_text = self.small_font.render("Make fist to continue...", True, (150, 150, 150))
-                self.screen.blit(continue_text, (self.dialogue_box_x + self.dialogue_box_width - 200,
-                                                 self.dialogue_box_y + self.dialogue_box_height - 30))
+                self.screen.blit(continue_text, (self.dialogue_box_x + self.dialogue_box_width - continue_text.get_width() - 24,
+                                                 self.dialogue_box_y + self.dialogue_box_height - continue_text.get_height() - 10))
 
             # SELECTED STUDENT PROFILE CARD
             self.draw_selected_student_card()

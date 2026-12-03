@@ -26,15 +26,15 @@ class TestQuizDialog(unittest.TestCase):
     def test_quiz_dialog_initialization_and_hitbox(self):
         dialog = RPGQuizDialog(self.screen, 1280, 720)
 
-        self.assertEqual(dialog.box_w, 960)
-        self.assertEqual(dialog.box_h, 570)
-        self.assertEqual(dialog.box_x, (1280 - 960) // 2)
-        self.assertEqual(dialog.box_y, (720 - 570) // 2)
+        self.assertEqual(dialog.box_w, 1040)
+        self.assertEqual(dialog.box_h, 660)
+        self.assertEqual(dialog.box_x, (1280 - 1040) // 2)
+        self.assertEqual(dialog.box_y, (720 - 660) // 2)
 
         # Check button rects
         rect0 = dialog.get_button_rect(0)
-        self.assertEqual(rect0.width, 840)
-        self.assertEqual(rect0.height, 56)
+        self.assertEqual(rect0.width, 940)
+        self.assertEqual(rect0.height, 58)
 
         # Test click detection
         center0 = rect0.center

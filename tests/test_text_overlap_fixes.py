@@ -12,7 +12,7 @@ import pygame
 pygame.init()
 pygame.font.init()
 
-from core.font_manager import install_font_cache, get_font
+from core.font_manager import install_font_cache, get_font, get_scaled_font
 install_font_cache()
 
 from core.quiz_dialog import RPGQuizDialog
@@ -172,19 +172,20 @@ class TestTextOverlapFixes(unittest.TestCase):
 
     def test_stageselect_top_hud_text_does_not_overlap_stars(self):
         """Verify Quarters Mastered text does not collide with the first golden star medal."""
+        from core.font_manager import get_ui_scale
         from screens.stageselect import StageSelect
         menu = MainMenu(self.screen)
         ss = StageSelect(self.screen, menu)
 
-        hud_w, hud_h = 370, 42
+        s = get_ui_scale(ss.width, ss.height)
+        hud_w = int(420 * s)
         hud_x = (ss.width - hud_w) // 2
-        hud_y = 12
 
-        hud_font = get_font("Comic Sans MS", 16, bold=True)
+        hud_font = get_scaled_font("Comic Sans MS", 16, bold=True, width=ss.width, height=ss.height)
         text_w = hud_font.render("Quarters Mastered: 4/4", True, (241, 245, 249)).get_width()
-        text_right = hud_x + 16 + text_w
+        text_right = hud_x + int(18 * s) + text_w
 
-        first_star_left = (hud_x + 258) - 8  # star radius = 8
+        first_star_left = (hud_x + int(312 * s)) - 8  # star radius = 8
 
         self.assertLess(
             text_right,
@@ -194,20 +195,65 @@ class TestTextOverlapFixes(unittest.TestCase):
 
     def test_tutorial_skip_button_text_does_not_overlap_esc_pill(self):
         """Verify 'Skip Tutorial' text has clear separation from the ESC shortcut pill."""
+        from core.font_manager import get_ui_scale
         from screens.tutorial import TutorialScreen
         menu = MainMenu(self.screen)
         tut = TutorialScreen(self.screen, menu)
 
-        skip_rect = pygame.Rect(tut.width - 325, 18, 180, 36)
+        _ts = get_ui_scale(tut.width, tut.height)
+        skip_w = max(210, int(210 * _ts))
+        skip_h = max(38, int(38 * _ts))
+        skip_rect = pygame.Rect(tut.width - int(145 * _ts) - skip_w, int(18 * _ts), skip_w, skip_h)
         skip_txt_w = tut.skip_font.render("Skip Tutorial", True, (255, 255, 255)).get_width()
         text_right = skip_rect.x + 14 + skip_txt_w
 
-        pill_left = skip_rect.right - 52
+        pill_w = max(46, int(48 * _ts))
+        pill_left = skip_rect.right - pill_w - 10
         self.assertLess(
             text_right,
             pill_left,
             f"Tutorial skip text right edge ({text_right}) collides with pill left edge ({pill_left})!"
         )
+
+    def test_grade2_font_scaling_and_1080p_fit(self):
+        """Verify Grade 2 readability floor, 1080p scaling, and long-question auto-fit without overlap."""
+        from core.font_manager import get_ui_scale, grade2_font_size
+        from core.gba_dialogue import draw_gba_dialogue
+        from core.npc_dialog_system import InstructionModal, NPCGreetingDialog
+        from core.pause_menu import InGamePauseMenu
+        from core.report_card import VictoryReportCard
+
+        self.assertEqual(get_ui_scale(1280, 720), 1.0)
+        self.assertAlmostEqual(get_ui_scale(1920, 1080), 1.5, places=2)
+        self.assertGreaterEqual(grade2_font_size(12, width=1280, height=720), 15)
+        self.assertGreaterEqual(grade2_font_size(24, width=1280, height=720), 28)
+        self.assertGreaterEqual(grade2_font_size(24, width=1920, height=1080), 40)
+
+        surf_1080 = pygame.display.set_mode((1920, 1080))
+        try:
+            dlg = RPGQuizDialog(surf_1080, 1920, 1080)
+            extra_long_q = {
+                "question": " ".join(["A Grade 2 explorer collects 8 shells on Monday, 12 shells on Tuesday, and shares them equally among 4 baskets."] * 3),
+                "choices": [f"Choice {c} - " + "very long answer text " * 3 for c in "ABCD"],
+                "correct": 0,
+            }
+            dlg.draw((0, 0), extra_long_q, "Guardian", "Water Keeper", total_stations=6, hint_msg="Try grouping in 4s!")
+            self.assertGreater(dlg.get_button_rect(0).top, dlg._last_content_bottom)
+
+            draw_gba_dialogue(surf_1080, 1920, 1080, "Old Man", "Welcome to the 1080p dialogue check! " * 3)
+            inst = InstructionModal(surf_1080, 1920, 1080)
+            inst.show({"title": "Term 1", "subtitle": "Shapes", "objectives": ["Identify circles and squares"], "steps": [{"title": "Step 1", "bullets": ["Explore the maze"]}]})
+            inst.draw()
+            greet = NPCGreetingDialog(surf_1080, 1920, 1080)
+            greet.show("Lani", "Guardian", "Hello adventurer! Ready for a challenge?")
+            greet.draw()
+            pm = InGamePauseMenu(surf_1080, 1920, 1080, None, lambda: None)
+            self.assertLess(pm.get_guide_btn_rect().right, pm.pause_btn_rect.left)
+            rc = VictoryReportCard(surf_1080, 1920, 1080, None)
+            rc.active = True
+            rc.draw()
+        finally:
+            pygame.display.set_mode((1280, 720))
 
 
 if __name__ == "__main__":

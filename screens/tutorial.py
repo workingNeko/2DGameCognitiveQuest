@@ -119,7 +119,8 @@ class TutorialScreen:
         self.huge_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Comic Sans MS", "Arial"], 26, bold=True)
         self.intro_title_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Comic Sans MS", "Arial"], 34, bold=True)
         self.ui_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Comic Sans MS", "Arial"], 15, bold=True)
-        self.skip_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Comic Sans MS", "Arial"], 16, bold=True)
+        from core.font_manager import get_scaled_font
+        self.skip_font = get_scaled_font(["Segoe UI", "Tahoma", "Comic Sans MS", "Arial"], 15, bold=True, width=self.width, height=self.height)
 
         # Introduction Cinematic Animation State
         self.intro_anim_active = True
@@ -912,7 +913,11 @@ class TutorialScreen:
             return
 
         # 1. Skip Button (Top Right - matches draw() rect)
-        skip_rect = pygame.Rect(self.width - 325, 18, 180, 36)
+        from core.font_manager import get_ui_scale
+        _ts = get_ui_scale(self.width, self.height)
+        skip_w = max(210, int(210 * _ts))
+        skip_h = max(38, int(38 * _ts))
+        skip_rect = pygame.Rect(self.width - int(145 * _ts) - skip_w, int(18 * _ts), skip_w, skip_h)
         if skip_rect.collidepoint(pos):
             if hasattr(self.main_menu, 'audio_manager') and self.main_menu.audio_manager:
                 self.main_menu.audio_manager.play_sfx("click")
@@ -1180,7 +1185,11 @@ class TutorialScreen:
         self.draw_top_banner()
 
         # 11. Prominent Glassmorphism Skip Button (Generous width to eliminate text-pill overlap)
-        skip_rect = pygame.Rect(self.width - 325, 18, 180, 36)
+        from core.font_manager import get_ui_scale
+        _ts = get_ui_scale(self.width, self.height)
+        skip_w = max(210, int(210 * _ts))
+        skip_h = max(38, int(38 * _ts))
+        skip_rect = pygame.Rect(self.width - int(145 * _ts) - skip_w, int(18 * _ts), skip_w, skip_h)
         skip_hov = skip_rect.collidepoint(self.cursor_pos)
 
         shadow_rect = skip_rect.copy()
@@ -1194,12 +1203,16 @@ class TutorialScreen:
         pygame.draw.rect(self.screen, border_col, skip_rect, 2, border_radius=10)
 
         skip_txt = self.skip_font.render("Skip Tutorial", True, (255, 255, 255))
-        self.screen.blit(skip_txt, (skip_rect.x + 14, skip_rect.y + 8))
+        self.screen.blit(skip_txt, (skip_rect.x + 14, skip_rect.y + (skip_rect.height - skip_txt.get_height()) // 2))
 
-        pill_rect = pygame.Rect(skip_rect.right - 52, skip_rect.y + 6, 42, 24)
+        pill_w = max(46, int(48 * _ts))
+        pill_h = max(24, int(26 * _ts))
+        pill_rect = pygame.Rect(skip_rect.right - pill_w - 10, skip_rect.y + (skip_rect.height - pill_h) // 2, pill_w, pill_h)
         pygame.draw.rect(self.screen, (30, 41, 59), pill_rect, border_radius=6)
         pygame.draw.rect(self.screen, (251, 191, 36) if skip_hov else (100, 116, 139), pill_rect, 1, border_radius=6)
-        esc_txt = self.ui_font.render("ESC", True, (251, 191, 36) if skip_hov else (203, 213, 225))
+        from core.font_manager import get_scaled_font
+        esc_font = get_scaled_font(["Segoe UI", "Comic Sans MS"], 12, bold=True, width=self.width, height=self.height)
+        esc_txt = esc_font.render("ESC", True, (251, 191, 36) if skip_hov else (203, 213, 225))
         self.screen.blit(esc_txt, esc_txt.get_rect(center=pill_rect.center))
 
         # 11b. Real-Time Hand Gesture & Input Tracker Helper

@@ -12,7 +12,7 @@ Provides:
 import pygame
 import math
 import time
-from .font_manager import get_font, sanitize_text
+from .font_manager import get_font, get_scaled_font, fit_font, sanitize_text, get_ui_scale
 from .vector_icons import draw_vector_star, draw_vector_lightbulb
 
 THEME_PALETTES = {
@@ -91,16 +91,19 @@ class InstructionModal:
         self.data = None
         self.theme_key = "forest"
 
-        # Dimensions - Sized for optimal classroom & student legibility
-        self.box_w = min(self.width - 40, 920)
-        self.box_h = min(self.height - 40, 620)
+        s = get_ui_scale(self.width, self.height)
+        self._ui_scale = s
+
+        # Dimensions - Scaled proportionally for classroom & Grade 2 legibility
+        self.box_w = min(self.width - 40, int(1020 * s))
+        self.box_h = min(self.height - 30, int(650 * s))
         self.box_x = (self.width - self.box_w) // 2
         self.box_y = (self.height - self.box_h) // 2
 
-        self.btn_w = min(self.box_w - 60, 440)
-        self.btn_h = 50
+        self.btn_w = min(self.box_w - 60, int(480 * s))
+        self.btn_h = int(56 * s)
         self.btn_x = self.box_x + (self.box_w - self.btn_w) // 2
-        self.btn_y = self.box_y + self.box_h - 64
+        self.btn_y = self.box_y + self.box_h - self.btn_h - int(14 * s)
 
         self.dim_overlay = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
         self.dim_overlay.fill((6, 10, 18, 200))
@@ -272,69 +275,73 @@ class InstructionModal:
         # Inner hairline
         pygame.draw.rect(self.screen, theme["glow"], card_rect.inflate(-6, -6), 1, border_radius=12)
 
+        s_ui = getattr(self, "_ui_scale", get_ui_scale(self.width, self.height))
         # Header banner box
-        hdr_h = 76
+        title_font = get_scaled_font("Comic Sans MS", 25, bold=True, width=self.width, height=self.height)
+        sub_font = get_scaled_font("Comic Sans MS", 17, italic=True, width=self.width, height=self.height)
+        hdr_h = max(int(76 * s_ui), title_font.get_linesize() + sub_font.get_linesize() + 18)
         hdr_rect = pygame.Rect(self.box_x + 14, self.box_y + 14, self.box_w - 28, hdr_h)
         pygame.draw.rect(self.screen, theme["header_bg"], hdr_rect, border_radius=12)
         pygame.draw.rect(self.screen, theme["border"], hdr_rect, 2, border_radius=12)
 
-        # Title & Subtitle Typography (Enlarged for readability)
-        title_font = get_font("Comic Sans MS", 25, bold=True)
-        sub_font = get_font("Comic Sans MS", 17, italic=True)
-
         title_surf = title_font.render(sanitize_text(self.data.get("title", "QUEST OBJECTIVES")), True, theme["title_color"])
-        t_rect = title_surf.get_rect(center=(hdr_rect.centerx, hdr_rect.top + 24))
+        t_rect = title_surf.get_rect(center=(hdr_rect.centerx, hdr_rect.top + title_font.get_linesize() // 2 + 8))
         self.screen.blit(title_surf, t_rect)
 
         sub_surf = sub_font.render(sanitize_text(self.data.get("subtitle", "")), True, (241, 245, 249))
-        s_rect = sub_surf.get_rect(center=(hdr_rect.centerx, hdr_rect.top + 54))
+        s_rect = sub_surf.get_rect(center=(hdr_rect.centerx, hdr_rect.bottom - sub_font.get_linesize() // 2 - 8))
         self.screen.blit(sub_surf, s_rect)
 
         # Content Viewport Area
-        content_top = self.box_y + 104
+        content_top = hdr_rect.bottom + 14
         content_bottom = self.btn_y - 10
         viewport_h = content_bottom - content_top
         viewport_w = self.box_w - 44
         viewport_rect = pygame.Rect(self.box_x + 22, content_top, viewport_w, viewport_h)
 
         # Typography for content cards (Enlarged for Grade 2 Accessibility)
-        sec_title_font = get_font("Comic Sans MS", 20, bold=True)
-        sec_sub_font = get_font("Comic Sans MS", 16, italic=True)
-        bullet_font = get_font("Comic Sans MS", 17, bold=True)
-        step_title_font = get_font("Comic Sans MS", 18, bold=True)
-        tip_font = get_font("Comic Sans MS", 15, italic=True)
+        sec_title_font = get_scaled_font("Comic Sans MS", 20, bold=True, width=self.width, height=self.height)
+        sec_sub_font = get_scaled_font("Comic Sans MS", 16, italic=True, width=self.width, height=self.height)
+        bullet_font = get_scaled_font("Comic Sans MS", 17, bold=True, width=self.width, height=self.height)
+        step_title_font = get_scaled_font("Comic Sans MS", 18, bold=True, width=self.width, height=self.height)
+        tip_font = get_scaled_font("Comic Sans MS", 15, italic=True, width=self.width, height=self.height)
+
+        sec_hdr_lh = sec_title_font.get_linesize() + 10
+        bullet_lh = bullet_font.get_linesize() + 3
+        step_lh = step_title_font.get_linesize() + 3
+        tip_lh = tip_font.get_linesize() + 3
 
         # Measure content height to calculate max_scroll
         content_card_w = viewport_w - (14 if self.max_scroll > 0 else 0)
-        inner_w = content_card_w - 28
+        inner_w = content_card_w - 32
 
         calc_y = 0
         objectives_list = self.data.get("objectives", [])
         if objectives_list:
-            calc_y += 42  # Header in objectives card
+            calc_y += sec_hdr_lh
             for obj in objectives_list:
                 lines = wrap_text(f"- {obj}", bullet_font, inner_w)
-                calc_y += len(lines) * 24 + 4
+                calc_y += len(lines) * bullet_lh + 4
             calc_y += 20  # Spacing after card
 
         steps_list = self.data.get("steps", [])
         if steps_list:
-            calc_y += 38  # Header in steps card
+            calc_y += sec_hdr_lh
             for step in steps_list:
                 st_title = step.get("title", "")
                 if st_title:
                     lines = wrap_text(st_title, step_title_font, inner_w)
-                    calc_y += len(lines) * 26 + 2
+                    calc_y += len(lines) * step_lh + 2
                 for bullet in step.get("bullets", []):
                     lines = wrap_text(f"  - {bullet}", bullet_font, inner_w)
-                    calc_y += len(lines) * 24 + 2
+                    calc_y += len(lines) * bullet_lh + 2
                 calc_y += 6
             calc_y += 20
 
         # Tip box height
         tip_text = "Tip: Walk near any NPC station and hold a CLOSED FIST for 0.9s (or Click) to open your math trial!"
         tip_lines = wrap_text(tip_text, tip_font, inner_w)
-        calc_y += len(tip_lines) * 22 + 18
+        calc_y += len(tip_lines) * tip_lh + 20
 
         self.max_scroll = max(0, calc_y - viewport_h)
         self.scroll_y = max(0, min(self.max_scroll, self.scroll_y))
@@ -349,32 +356,32 @@ class InstructionModal:
         # 1. LEARNING OBJECTIVES CARD
         # ----------------------------------------------------
         if objectives_list:
-            # Measure card height
-            card_inner_h = 36
+            card_inner_h = sec_hdr_lh + 4
             for obj in objectives_list:
                 lines = wrap_text(f"- {obj}", bullet_font, inner_w)
-                card_inner_h += len(lines) * 20 + 4
-            card_inner_h += 8
+                card_inner_h += len(lines) * bullet_lh + 4
+            card_inner_h += 10
 
             obj_card_rect = pygame.Rect(self.box_x + 22, cur_y, content_card_w, card_inner_h)
             pygame.draw.rect(self.screen, (20, 32, 54), obj_card_rect, border_radius=10)
             pygame.draw.rect(self.screen, (250, 204, 21), obj_card_rect, 2, border_radius=10)
 
-            # Header
             obj_title_surf = sec_title_font.render(sanitize_text(self.objectives_title), True, (250, 204, 21))
             self.screen.blit(obj_title_surf, (obj_card_rect.left + 14, cur_y + 8))
 
-            obj_sub_surf = sec_sub_font.render(sanitize_text(self.objectives_subtitle), True, (224, 242, 254))
-            self.screen.blit(obj_sub_surf, (obj_card_rect.left + 14 + obj_title_surf.get_width() + 10, cur_y + 10))
+            sub_left = obj_card_rect.left + 14 + obj_title_surf.get_width() + 10
+            if sub_left + 120 < obj_card_rect.right - 14:
+                obj_sub_surf = sec_sub_font.render(sanitize_text(self.objectives_subtitle), True, (224, 242, 254))
+                self.screen.blit(obj_sub_surf, (sub_left, cur_y + 10))
 
-            card_cur_y = cur_y + 36
+            card_cur_y = cur_y + sec_hdr_lh
             for obj in objectives_list:
                 lines = wrap_text(f"- {obj}", bullet_font, inner_w)
                 for i, line in enumerate(lines):
                     color = (254, 240, 138) if i == 0 else (241, 245, 249)
                     line_surf = bullet_font.render(sanitize_text(line), True, color)
                     self.screen.blit(line_surf, (obj_card_rect.left + 16, card_cur_y))
-                    card_cur_y += 20
+                    card_cur_y += bullet_lh
                 card_cur_y += 4
 
             cur_y += card_inner_h + 12
@@ -383,17 +390,17 @@ class InstructionModal:
         # 2. QUEST INSTRUCTIONS CARD
         # ----------------------------------------------------
         if steps_list:
-            steps_inner_h = 32
+            steps_inner_h = sec_hdr_lh + 4
             for step in steps_list:
                 st_title = step.get("title", "")
                 if st_title:
                     lines = wrap_text(st_title, step_title_font, inner_w)
-                    steps_inner_h += len(lines) * 22 + 2
+                    steps_inner_h += len(lines) * step_lh + 2
                 for bullet in step.get("bullets", []):
                     lines = wrap_text(f"  - {bullet}", bullet_font, inner_w)
-                    steps_inner_h += len(lines) * 20 + 2
+                    steps_inner_h += len(lines) * bullet_lh + 2
                 steps_inner_h += 6
-            steps_inner_h += 8
+            steps_inner_h += 10
 
             step_card_rect = pygame.Rect(self.box_x + 22, cur_y, content_card_w, steps_inner_h)
             pygame.draw.rect(self.screen, (15, 23, 42), step_card_rect, border_radius=10)
@@ -402,7 +409,7 @@ class InstructionModal:
             step_hdr_surf = sec_title_font.render(sanitize_text("QUEST INSTRUCTIONS & HOW TO PLAY:"), True, theme["title_color"])
             self.screen.blit(step_hdr_surf, (step_card_rect.left + 14, cur_y + 8))
 
-            card_cur_y = cur_y + 34
+            card_cur_y = cur_y + sec_hdr_lh
             for step in steps_list:
                 st_title = step.get("title", "")
                 if st_title:
@@ -410,7 +417,7 @@ class InstructionModal:
                     for line in lines:
                         line_surf = step_title_font.render(sanitize_text(line), True, theme["accent"])
                         self.screen.blit(line_surf, (step_card_rect.left + 16, card_cur_y))
-                        card_cur_y += 22
+                        card_cur_y += step_lh
                     card_cur_y += 2
 
                 for bullet in step.get("bullets", []):
@@ -418,16 +425,16 @@ class InstructionModal:
                     for line in lines:
                         line_surf = bullet_font.render(sanitize_text(line), True, (226, 232, 240))
                         self.screen.blit(line_surf, (step_card_rect.left + 16, card_cur_y))
-                        card_cur_y += 20
+                        card_cur_y += bullet_lh
                     card_cur_y += 2
                 card_cur_y += 6
 
             cur_y += steps_inner_h + 12
 
         # ----------------------------------------------------
-        # 3. 💡 CONTROLS TIP BOX
+        # 3. CONTROLS TIP BOX
         # ----------------------------------------------------
-        tip_card_rect = pygame.Rect(self.box_x + 22, cur_y, content_card_w, len(tip_lines) * 18 + 16)
+        tip_card_rect = pygame.Rect(self.box_x + 22, cur_y, content_card_w, len(tip_lines) * tip_lh + 16)
         pygame.draw.rect(self.screen, (30, 41, 59), tip_card_rect, border_radius=8)
         pygame.draw.rect(self.screen, (71, 85, 105), tip_card_rect, 1, border_radius=8)
 
@@ -435,7 +442,7 @@ class InstructionModal:
         for line in tip_lines:
             tip_surf = tip_font.render(sanitize_text(line), True, (203, 213, 225))
             self.screen.blit(tip_surf, (tip_card_rect.left + 12, t_y))
-            t_y += 18
+            t_y += tip_lh
 
         # Restore screen clip
         self.screen.set_clip(prev_clip)
@@ -472,7 +479,7 @@ class InstructionModal:
             fill_w = max(1, int(self.btn_w * min(1.0, fist_hold_pct)))
             self.screen.blit(self._fill_bar_surf, (self.btn_x, self.btn_y), pygame.Rect(0, 0, fill_w, self.btn_h))
 
-        btn_font = get_font("Comic Sans MS", 16, bold=True)
+        btn_font = get_scaled_font("Comic Sans MS", 16, bold=True, width=self.width, height=self.height)
         btn_text = "Let's Begin Quest! >>" if not is_hovered else "Click or Hold Fist to Begin!"
         if fist_hold_pct > 0.0:
             btn_text = f"Holding Fist: {int(fist_hold_pct * 100)}%"
@@ -519,16 +526,19 @@ class NPCGreetingDialog:
         self.target_station_idx = 1
         self.theme_key = "forest"
 
-        # Dimensions - Scaled up and placed dead-center of the screen for high readability
-        self.box_w = min(self.width - 40, 960)
-        self.box_h = min(int(self.height * 0.48), 300)
+        s = get_ui_scale(self.width, self.height)
+        self._ui_scale = s
+
+        # Dimensions - Scaled proportionally and placed dead-center for high readability
+        self.box_w = min(self.width - 40, int(1020 * s))
+        self.box_h = min(int(self.height * 0.50), int(340 * s))
         self.box_x = (self.width - self.box_w) // 2
         self.box_y = (self.height - self.box_h) // 2
 
-        self.btn_w = min(self.box_w - 60, 520)
-        self.btn_h = 52
+        self.btn_w = min(self.box_w - 60, int(580 * s))
+        self.btn_h = int(56 * s)
         self.btn_x = self.box_x + (self.box_w - self.btn_w) // 2
-        self.btn_y = self.box_y + self.box_h - 62
+        self.btn_y = self.box_y + self.box_h - self.btn_h - int(12 * s)
 
         self.dim_overlay = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
         self.dim_overlay.fill((6, 10, 18, 140))
@@ -713,36 +723,47 @@ class NPCGreetingDialog:
         # ----------------------------------------------------
         # 3. SPEAKER NAME BADGE (GBA Header Pill)
         # ----------------------------------------------------
-        badge_font = get_font("Comic Sans MS", 15, bold=True)
+        badge_font = get_scaled_font("Comic Sans MS", 15, bold=True, width=self.width, height=self.height)
         name_clean = sanitize_text(f"{speaker_name} ({speaker_role})" if speaker_role else speaker_name)
         text_sz = badge_font.size(name_clean)
-        tag_w = text_sz[0] + 28
-        tag_h = 26
-        tag_x = self.box_x + 28
-        tag_y = self.box_y - 13
+        s_ui = getattr(self, "_ui_scale", get_ui_scale(self.width, self.height))
+        tag_w = text_sz[0] + int(28 * s_ui)
+        tag_h = badge_font.get_height() + 8
+        tag_x = self.box_x + int(28 * s_ui)
+        tag_y = self.box_y - tag_h // 2
 
         # Dark border pill
         pygame.draw.rect(self.screen, (34, 34, 38), (tag_x, tag_y, tag_w, tag_h), border_radius=6)
         pygame.draw.rect(self.screen, (255, 255, 255), (tag_x + 2, tag_y + 2, tag_w - 4, tag_h - 4), border_radius=4)
 
         name_surf = badge_font.render(name_clean, True, (56, 80, 136))
-        self.screen.blit(name_surf, (tag_x + 14, tag_y + 4))
+        self.screen.blit(name_surf, (tag_x + int(14 * s_ui), tag_y + 4))
 
         # ----------------------------------------------------
         # 4. TYPOGRAPHY (GBA Indigo Blue with Periwinkle Drop Shadow)
         # ----------------------------------------------------
-        body_font = get_font("Comic Sans MS", 21, bold=True)
         text_color = (52, 76, 136)         # Pokemon GBA Indigo Blue
         shadow_color = (164, 180, 214)     # Soft Periwinkle Lavender Drop Shadow
 
-        text_start_x = self.box_x + 36
-        text_max_w = self.box_w - 72
+        text_start_x = self.box_x + int(36 * s_ui)
+        text_max_w = self.box_w - int(72 * s_ui)
+        avail_g_h = max(60, self.btn_y - (self.box_y + int(30 * s_ui)))
 
         greeting_text = self.script_data.get("greeting", "")
+        body_font = get_scaled_font("Comic Sans MS", 21, bold=True, width=self.width, height=self.height)
         wrapped_lines = wrap_text(greeting_text, body_font, text_max_w)
+        line_lh = body_font.get_linesize() + 2
+        for cand_sz in (21, 18, 16):
+            cand_f = get_scaled_font("Comic Sans MS", cand_sz, bold=True, width=self.width, height=self.height)
+            cand_lines = wrap_text(greeting_text, cand_f, text_max_w)
+            cand_lh = cand_f.get_linesize() + 2
+            body_font, wrapped_lines, line_lh = cand_f, cand_lines, cand_lh
+            if len(cand_lines[:4]) * cand_lh <= avail_g_h:
+                break
 
-        line_y = self.box_y + 28
-        for line in wrapped_lines[:3]:
+        line_y = self.box_y + int(28 * s_ui)
+        max_lines = max(1, avail_g_h // line_lh)
+        for line in wrapped_lines[:max_lines]:
             clean_line = sanitize_text(line)
             # Drop shadow (+2, +2)
             sh_surf = body_font.render(clean_line, True, shadow_color)
@@ -750,7 +771,7 @@ class NPCGreetingDialog:
             # Main text
             txt_surf = body_font.render(clean_line, True, text_color)
             self.screen.blit(txt_surf, (text_start_x, line_y))
-            line_y += 32
+            line_y += line_lh
 
         # ----------------------------------------------------
         # 5. CTA BUTTON AT BOTTOM (Hold Fist / Click to Begin)
@@ -768,7 +789,7 @@ class NPCGreetingDialog:
             fill_w = max(1, int(self.btn_w * min(1.0, fist_hold_pct)))
             self.screen.blit(self._fill_bar_surf, (self.btn_x, self.btn_y), pygame.Rect(0, 0, fill_w, self.btn_h))
 
-        btn_font = get_font("Comic Sans MS", 16, bold=True)
+        btn_font = get_scaled_font("Comic Sans MS", 16, bold=True, width=self.width, height=self.height)
         if fist_hold_pct > 0.0:
             c_text = f"Opening Challenge: {int(fist_hold_pct * 100)}%"
         else:

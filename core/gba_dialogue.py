@@ -13,7 +13,7 @@ import os
 import math
 import time
 import pygame
-from .font_manager import get_font, sanitize_text
+from .font_manager import get_font, get_scaled_font, sanitize_text, get_ui_scale
 from core.paths import get_base_dir
 
 # Cached portrait surfaces
@@ -228,21 +228,23 @@ def draw_gba_dialogue(
     if not text_content:
         return
 
+    s_ui = get_ui_scale(screen_width, screen_height)
     # Box dimensions
-    box_w = min(screen_width - 40, 840)
-    box_h = 168
+    box_w = min(screen_width - 40, int(940 * s_ui))
+    box_h = min(screen_height - 40, int(204 * s_ui))
     box_x = (screen_width - box_w) // 2
-    box_y = screen_height - box_h - 16
+    box_y = screen_height - box_h - int(16 * s_ui)
 
     # ----------------------------------------------------
     # 1. DRAW SPEAKER CHARACTER PORTRAIT (Layered Behind Box on Right)
     # ----------------------------------------------------
     portrait_surf = None
     if show_portrait:
+        p_sz = int(230 * s_ui)
         if portrait_override is not None:
             portrait_surf = portrait_override
         else:
-            portrait_surf = get_in_game_portrait(speaker_name, student_info, target_size=(230, 230))
+            portrait_surf = get_in_game_portrait(speaker_name, student_info, target_size=(p_sz, p_sz))
 
     if portrait_surf:
         pw, ph = portrait_surf.get_size()
@@ -288,7 +290,7 @@ def draw_gba_dialogue(
     # 3. SPEAKER NAME BADGE (GBA Header Pill)
     # ----------------------------------------------------
     if speaker_name:
-        badge_font = get_font("Comic Sans MS", 16, bold=True)
+        badge_font = get_scaled_font("Comic Sans MS", 15, bold=True, width=screen_width, height=screen_height)
         is_student = is_student_speaker(speaker_name, student_info)
         
         display_name = speaker_name
@@ -297,10 +299,10 @@ def draw_gba_dialogue(
 
         name_clean = sanitize_text(display_name)
         text_sz = badge_font.size(name_clean)
-        tag_w = text_sz[0] + 30
-        tag_h = 28
-        tag_x = box_x + 28
-        tag_y = box_y - 14
+        tag_w = text_sz[0] + int(30 * s_ui)
+        tag_h = badge_font.get_height() + 8
+        tag_x = box_x + int(28 * s_ui)
+        tag_y = box_y - tag_h // 2
 
         # Dark border pill
         pygame.draw.rect(screen, (34, 34, 38), (tag_x, tag_y, tag_w, tag_h), border_radius=6)
@@ -329,23 +331,28 @@ def draw_gba_dialogue(
     # 4. TYPOGRAPHY (GBA Indigo Blue with Periwinkle Drop Shadow)
     # ----------------------------------------------------
     from .font_manager import wrap_multiline_text
-    body_font = get_font("Comic Sans MS", 22, bold=True)
     text_color = (52, 76, 136)         # Classic Pokemon GBA Indigo Blue
     shadow_color = (164, 180, 214)     # Soft Periwinkle Lavender Drop Shadow
 
-    text_start_x = box_x + 36
-    text_max_w = box_w - 72
+    text_start_x = box_x + int(36 * s_ui)
+    text_max_w = box_w - int(72 * s_ui)
+    prompt_font = get_scaled_font("Comic Sans MS", 13, bold=True, width=screen_width, height=screen_height)
+    avail_text_h = max(60, box_h - int(42 * s_ui) - prompt_font.get_height())
 
+    body_font = get_scaled_font("Comic Sans MS", 22, bold=True, width=screen_width, height=screen_height)
     lines = wrap_multiline_text(text_content, body_font, text_max_w)
-    line_spacing = 34
-    if len(lines) > 3:
-        body_font = get_font("Comic Sans MS", 19, bold=True)
-        lines = wrap_multiline_text(text_content, body_font, text_max_w)
-        line_spacing = 28
+    line_spacing = body_font.get_linesize() + 2
+    for cand_sz in (22, 19, 17, 15):
+        cand_f = get_scaled_font("Comic Sans MS", cand_sz, bold=True, width=screen_width, height=screen_height)
+        cand_lines = wrap_multiline_text(text_content, cand_f, text_max_w)
+        cand_lh = cand_f.get_linesize() + 2
+        body_font, lines, line_spacing = cand_f, cand_lines, cand_lh
+        if len(cand_lines) * cand_lh <= avail_text_h:
+            break
 
     # Render lines with typewriter char clipping
     chars_left = len(text_content) if char_index is None else int(char_index)
-    line_y = box_y + 30
+    line_y = box_y + int(28 * s_ui)
 
     for line in lines:
         if chars_left <= 0:
@@ -367,11 +374,12 @@ def draw_gba_dialogue(
     # 5. RETRO BOUNCING CONTINUE INDICATOR (GBA Down Triangle)
     # ----------------------------------------------------
     is_finished = (char_index is None or char_index >= len(text_content))
+    prompt_y = box_y + box_h - prompt_font.get_height() - 8
     if is_finished:
         t = time.time()
         bounce_y = int(math.sin(t * 8.0) * 3.0)
-        arrow_x = box_x + box_w - 38
-        arrow_y = box_y + box_h - 22 + bounce_y
+        arrow_x = box_x + box_w - int(38 * s_ui)
+        arrow_y = box_y + box_h - int(22 * s_ui) + bounce_y
 
         # Draw red GBA chevron triangle with dark border
         tri_points = [
@@ -383,13 +391,11 @@ def draw_gba_dialogue(
         pygame.draw.polygon(screen, (34, 34, 38), tri_points, 2)
 
         # Soft prompt label on bottom left
-        prompt_font = get_font("Comic Sans MS", 14, bold=True)
         prompt_surf = prompt_font.render("Hold Fist / Click / Space to continue >>", True, (148, 163, 184))
-        screen.blit(prompt_surf, (text_start_x, box_y + box_h - 24))
+        screen.blit(prompt_surf, (text_start_x, prompt_y))
     else:
-        prompt_font = get_font("Comic Sans MS", 14, bold=True)
         prompt_surf = prompt_font.render("Hold Fist / Click to advance...", True, (180, 190, 205))
-        screen.blit(prompt_surf, (text_start_x, box_y + box_h - 24))
+        screen.blit(prompt_surf, (text_start_x, prompt_y))
 
 
 class GBADialogueBox:

@@ -122,7 +122,7 @@ class Quarter2:
         # NPC Instruction Modal & Proximity Greeting Dialog System
         self.instruction_modal = InstructionModal(self.screen, self.width, self.height)
         self.greeting_dialog = NPCGreetingDialog(self.screen, self.width, self.height)
-        self.guide_btn_rect = pygame.Rect(self.width - 256, 18, 110, 36)
+        self.guide_btn_rect = self.pause_menu.get_guide_btn_rect()
         self.fist_progress = 0.0
 
         # Dialog Button Interaction Rectangles
@@ -5185,7 +5185,10 @@ class Quarter2:
             completed = min(tot_st, max(0, self.quiz_station_index - 1) if self.quiz_state < 6 else tot_st)
         is_all_done = (completed >= tot_st and tot_st > 0) or (self.quiz_state >= 6)
 
-        card_w, card_h = 240, 58
+        from core.font_manager import get_ui_scale, get_scaled_font
+        _qs = get_ui_scale(self.width, self.height)
+        _hud_names = ["Segoe UI", "Tahoma", "Verdana", "Calibri", "Arial"]
+        card_w, card_h = int(310 * _qs), int(72 * _qs)
         card_x = 18
         card_y = 16
 
@@ -5229,24 +5232,25 @@ class Quarter2:
         # Character / Student Name (cached scaled surface so long names never smoothscale every frame)
         char_name = getattr(self, 'player_name', 'Student')
         if getattr(self, '_cached_hud_name_key', None) != char_name or getattr(self, '_cached_hud_name_surf', None) is None:
-            name_font = self.get_ui_font(12, bold=True)
+            name_font = get_scaled_font(_hud_names, 12, bold=True, width=self.width, height=self.height)
             ns = name_font.render(char_name, True, (255, 255, 255))
-            if ns.get_width() > 125:
-                ns = pygame.transform.smoothscale(ns, (125, ns.get_height()))
+            max_nw = int(150 * _qs)
+            if ns.get_width() > max_nw:
+                ns = pygame.transform.smoothscale(ns, (max_nw, ns.get_height()))
             self._cached_hud_name_key = char_name
             self._cached_hud_name_surf = ns
-        self.screen.blit(self._cached_hud_name_surf, (card_x + 35, card_y + 8))
+        self.screen.blit(self._cached_hud_name_surf, (card_x + 35, card_y + int(7 * _qs)))
 
         # Percentage / status badge on top right
         pct = int((completed / max(1, tot_st)) * 100) if tot_st > 0 else 0
-        tag_font = self.get_ui_font(10, bold=True)
+        tag_font = get_scaled_font(_hud_names, 12, bold=True, width=self.width, height=self.height)
         tag_text = "✓ CLEARED" if is_all_done else f"{pct}%"
         tag_col = (74, 222, 128) if is_all_done else (254, 240, 138)
         tag_surf = tag_font.render(tag_text, True, tag_col)
-        self.screen.blit(tag_surf, tag_surf.get_rect(right=card_x + card_w - 12, centery=card_y + 17))
+        self.screen.blit(tag_surf, tag_surf.get_rect(right=card_x + card_w - 12, centery=card_y + int(17 * _qs)))
 
         # Questions Completed Line
-        q_font = self.get_ui_font(10, bold=True)
+        q_font = get_scaled_font(_hud_names, 12, bold=True, width=self.width, height=self.height)
         fac = getattr(self, 'first_attempt_correct', {})
         st_info = getattr(self, 'station_npc_info', {})
         correct_count = sum(1 for sid in range(1, tot_st + 1) if (sid < self.quiz_station_index or st_info.get(sid, {}).get("cleared", False) or getattr(self, 'quiz_state', 0) >= 6) and fac.get(sid, True))
@@ -5256,11 +5260,11 @@ class Quarter2:
         else:
             q_text = f"Questions Completed: {completed}/{tot_st}"
         q_surf = q_font.render(q_text, True, (203, 213, 225))
-        self.screen.blit(q_surf, (card_x + 12, card_y + 30))
+        self.screen.blit(q_surf, (card_x + 12, card_y + int(34 * _qs)))
 
         # Mini Progress bar
         bar_x = card_x + 12
-        bar_y = card_y + 46
+        bar_y = card_y + card_h - 12
         bar_w = card_w - 24
         bar_h = 5
         pygame.draw.rect(self.screen, (30, 41, 59), (bar_x, bar_y, bar_w, bar_h), border_radius=3)
@@ -5274,6 +5278,8 @@ class Quarter2:
     # DRAW UI
     # ============================================================
     def draw_ui(self):
+        from core.font_manager import get_ui_scale, get_scaled_font, fit_font
+        _hud_names = ["Segoe UI", "Tahoma", "Verdana", "Calibri", "Arial"]
         # Do not draw exploration HUD widgets during modal overlays to prevent overlapping text windows
         if self.is_modal_active():
             return
@@ -5282,19 +5288,21 @@ class Quarter2:
         self.draw_character_completion_status_hud()
 
         # Draw HUD Guide Button
+        self.guide_btn_rect = self.pause_menu.get_guide_btn_rect()
         if getattr(self, 'guide_btn_rect', None):
             hov = self.guide_btn_rect.collidepoint(self.cursor_pos)
             bg = (30, 41, 59) if not hov else (51, 65, 85)
             pygame.draw.rect(self.screen, bg, self.guide_btn_rect, border_radius=8)
             pygame.draw.rect(self.screen, (251, 191, 36) if hov else (203, 213, 225), self.guide_btn_rect, 2, border_radius=8)
-            g_font = self.get_ui_font(12, bold=True)
+            g_font = get_scaled_font(_hud_names, 12, bold=True, width=self.width, height=self.height)
             g_text = g_font.render("[?] Guide", True, (251, 191, 36) if hov else (255, 255, 255))
             self.screen.blit(g_text, g_text.get_rect(center=self.guide_btn_rect.center))
 
         # HUD Objectives Box (Bottom Center)
         if self.quiz_state in [0, 6]:
-            box_w = 640
-            box_h = 96
+            _qs = get_ui_scale(self.width, self.height)
+            box_w = min(self.width - 40, int(740 * _qs))
+            box_h = int(112 * _qs)
             box_x = (self.width - box_w) // 2
             box_y = self.height - box_h - 12
 
@@ -5335,12 +5343,12 @@ class Quarter2:
             pygame.draw.rect(self.screen, (51, 65, 85), (box_x + 2, box_y + 2, box_w - 4, box_h - 4), 1, border_radius=10)
 
             # Header title in Gold
-            title_font = self.get_ui_font(13, bold=True)
+            title_font = get_scaled_font(_hud_names, 13, bold=True, width=self.width, height=self.height)
             title_surf = title_font.render("★ BARANGAY KALYE OBJECTIVES", True, (255, 215, 0))
             self.screen.blit(title_surf, (box_x + 16, box_y + 8))
 
             # Progress badge pills on top right (with prominent Wrong indicator if wrong answers exist)
-            pill_font = self.get_ui_font(11, bold=True)
+            pill_font = get_scaled_font(_hud_names, 11, bold=True, width=self.width, height=self.height)
             ph = 22
             py_pill = box_y + 7
             if wrong_count > 0:
@@ -5369,16 +5377,16 @@ class Quarter2:
                 self.screen.blit(pill_surf, pill_surf.get_rect(center=(px_pill + pw // 2, py_pill + ph // 2)))
 
             # Row 2: Dedicated Question / Stall Status Track Row (supports up to 15 stations cleanly)
-            item_font = self.get_ui_font(11, bold=True)
+            item_font = get_scaled_font(_hud_names, 11, bold=True, width=self.width, height=self.height)
             st_lbl = item_font.render("Stalls:", True, (203, 213, 225))
             self.screen.blit(st_lbl, (box_x + 16, box_y + 36))
 
             if tot_st > 0:
-                p_font = self.get_ui_font(9, bold=True)
+                p_font = get_scaled_font(_hud_names, 9, bold=True, width=self.width, height=self.height)
                 pill_w = 23 if tot_st > 10 else 26
                 pill_h = 20
                 pill_gap = 4 if tot_st > 10 else 6
-                start_x = box_x + 95
+                start_x = box_x + 24 + st_lbl.get_width()
 
                 for i in range(tot_st):
                     st_num = i + 1
@@ -5445,8 +5453,9 @@ class Quarter2:
                 else:
                     obj_line = "PORTAL TRIAL: Knight Guardian (Match Banknotes & Coins to Unlock Portal!)"
                 obj_col = (250, 204, 21)
-            obj_surf = item_font.render(obj_line, True, obj_col)
-            self.screen.blit(obj_surf, (box_x + 16, box_y + 66))
+            obj_font = fit_font("Comic Sans MS", obj_line, box_w - 32, 11, min_size=10, bold=True, width=self.width, height=self.height)
+            obj_surf = obj_font.render(obj_line, True, obj_col)
+            self.screen.blit(obj_surf, (box_x + 16, box_y + box_h - obj_surf.get_height() - int(10 * _qs)))
 
         # Draw Tactical Radar Mini-Map (Bottom Right)
         if hasattr(self, 'minimap') and not getattr(self, 'warp_out_active', False) and not (hasattr(self, 'victory_card') and self.victory_card.active):

@@ -124,22 +124,31 @@ class VictoryReportCard:
         self.star_sound_played = [False, False, False]
         self.fanfare_played = False
 
+        from .font_manager import get_ui_scale
+        self._layout_rects()
+
+    def _layout_rects(self):
+        from .font_manager import get_ui_scale
+        s = get_ui_scale(self.width, self.height)
+        self._ui_scale = s
+
         # Card geometry
-        self.card_w = 620
-        self.card_h = 470
+        self.card_w = min(self.width - 40, int(720 * s))
+        self.card_h = min(self.height - 30, int(540 * s))
         self.card_x = (self.width - self.card_w) // 2
         self.card_y = (self.height - self.card_h) // 2
 
         # Buttons
-        btn_w = 230
-        btn_h = 48
-        btn_y = self.card_y + self.card_h - 75
-        self.replay_rect = pygame.Rect(self.card_x + 55, btn_y, btn_w, btn_h)
-        self.continue_rect = pygame.Rect(self.card_x + self.card_w - btn_w - 55, btn_y, btn_w, btn_h)
+        btn_w = int(280 * s)
+        btn_h = int(52 * s)
+        btn_y = self.card_y + self.card_h - int(76 * s)
+        margin_x = int(48 * s)
+        self.replay_rect = pygame.Rect(self.card_x + margin_x, btn_y, btn_w, btn_h)
+        self.continue_rect = pygame.Rect(self.card_x + self.card_w - btn_w - margin_x, btn_y, btn_w, btn_h)
 
     def get_font(self, size, bold=False):
-        from .font_manager import get_font as fm_get_font
-        return fm_get_font("Comic Sans MS", size, bold=bold)
+        from .font_manager import get_scaled_font
+        return get_scaled_font("Comic Sans MS", size, bold=bold, width=self.width, height=self.height)
 
     def _play_sfx(self, name):
         mgr = getattr(self.main_menu, 'audio_manager', None)
@@ -155,13 +164,7 @@ class VictoryReportCard:
         self.elapsed = 0.0
         self.width = self.screen.get_width()
         self.height = self.screen.get_height()
-        self.card_x = (self.width - self.card_w) // 2
-        self.card_y = (self.height - self.card_h) // 2
-        btn_w = 230
-        btn_h = 48
-        btn_y = self.card_y + self.card_h - 75
-        self.replay_rect = pygame.Rect(self.card_x + 55, btn_y, btn_w, btn_h)
-        self.continue_rect = pygame.Rect(self.card_x + self.card_w - btn_w - 55, btn_y, btn_w, btn_h)
+        self._layout_rects()
         self.no_cloud_questions = (total_questions <= 0)
         if self.no_cloud_questions:
             self.total_questions = 0
@@ -276,17 +279,18 @@ class VictoryReportCard:
         h_font = self.get_font(18, bold=True)
         b_font = self.get_font(15)
 
+        s = getattr(self, "_ui_scale", 1.0)
         title_surf = t_font.render("VICTORY REPORT CARD", True, (255, 215, 0))
-        self.screen.blit(title_surf, title_surf.get_rect(center=(self.card_x + self.card_w // 2, self.card_y + 36)))
+        self.screen.blit(title_surf, title_surf.get_rect(center=(self.card_x + self.card_w // 2, self.card_y + int(36 * s))))
 
         subtitle_surf = s_font.render(self.stage_title, True, (148, 163, 184))
-        self.screen.blit(subtitle_surf, subtitle_surf.get_rect(center=(self.card_x + self.card_w // 2, self.card_y + 66)))
+        self.screen.blit(subtitle_surf, subtitle_surf.get_rect(center=(self.card_x + self.card_w // 2, self.card_y + int(70 * s))))
 
         # Draw the 3 Star Badges
         star_delay = 0.35
         for i in range(3):
-            star_cx = self.card_x + self.card_w // 2 + (i - 1) * 110
-            star_cy = self.card_y + 140
+            star_cx = self.card_x + self.card_w // 2 + (i - 1) * int(115 * s)
+            star_cy = self.card_y + int(146 * s)
             earned = (i < self.stars_earned)
 
             # Pop-in scale animation
@@ -298,7 +302,7 @@ class VictoryReportCard:
                 elif star_time < 0.2:
                     scale = 1.0 + math.sin((star_time / 0.2) * math.pi) * 0.35
 
-            self._draw_star(self.screen, star_cx, star_cy, 36, filled=earned, scale=scale)
+            self._draw_star(self.screen, star_cx, star_cy, int(36 * s), filled=earned, scale=scale)
 
         # Mastery Badge
         if self.stars_earned == 3:
@@ -312,7 +316,7 @@ class VictoryReportCard:
             badge_color = (251, 146, 60)
 
         badge_surf = h_font.render(badge_text, True, badge_color)
-        badge_rect = badge_surf.get_rect(center=(self.card_x + self.card_w // 2, self.card_y + 205))
+        badge_rect = badge_surf.get_rect(center=(self.card_x + self.card_w // 2, self.card_y + int(210 * s)))
         self.screen.blit(badge_surf, badge_rect)
 
         # Flank mastery badge with crisp vector stars corresponding to stars earned
@@ -322,26 +326,32 @@ class VictoryReportCard:
             draw_vector_star(self.screen, badge_rect.left - offset_x, badge_rect.centery, radius=6, color=badge_color)
             draw_vector_star(self.screen, badge_rect.right + offset_x, badge_rect.centery, radius=6, color=badge_color)
 
+        s = getattr(self, "_ui_scale", 1.0)
         # Stats Card inside modal
-        stat_box = pygame.Rect(self.card_x + 55, self.card_y + 235, self.card_w - 110, 130)
+        stat_x = self.card_x + int(44 * s)
+        stat_y = self.card_y + int(242 * s)
+        stat_w = self.card_w - int(88 * s)
+        stat_h = max(int(144 * s), (self.replay_rect.top - stat_y - int(18 * s)))
+        stat_box = pygame.Rect(stat_x, stat_y, stat_w, stat_h)
         pygame.draw.rect(self.screen, (30, 41, 59), stat_box, border_radius=12)
         pygame.draw.rect(self.screen, (51, 65, 85), stat_box, 1, border_radius=12)
 
         # Stat 1: Score
         score_lbl = b_font.render("Stage Score:", True, (148, 163, 184))
         score_val = h_font.render(f"{self.score} PTS", True, (255, 215, 0))
-        self.screen.blit(score_lbl, (stat_box.x + 25, stat_box.y + 22))
-        self.screen.blit(score_val, (stat_box.x + stat_box.width - score_val.get_width() - 25, stat_box.y + 20))
+        self.screen.blit(score_lbl, (stat_box.x + 25, stat_box.y + int(18 * s)))
+        self.screen.blit(score_val, (stat_box.x + stat_box.width - score_val.get_width() - 25, stat_box.y + int(16 * s)))
 
         # Stat 2: First-Try Accuracy (or Cloud Quiz Status when 0 cloud questions exist)
+        row2_y = stat_box.y + int(56 * s)
         if getattr(self, 'no_cloud_questions', False):
             acc_lbl = b_font.render("Cloud Quiz:", True, (148, 163, 184))
             acc_val = h_font.render("No Cloud Questions Assigned", True, (56, 189, 248))
         else:
             acc_lbl = b_font.render("First-Try Accuracy:", True, (148, 163, 184))
             acc_val = h_font.render(f"{self.correct_first_try} / {self.total_questions} ({int(round(self.percentage))}%)", True, (34, 197, 94))
-        self.screen.blit(acc_lbl, (stat_box.x + 25, stat_box.y + 56))
-        self.screen.blit(acc_val, (stat_box.x + stat_box.width - acc_val.get_width() - 25, stat_box.y + 54))
+        self.screen.blit(acc_lbl, (stat_box.x + 25, row2_y))
+        self.screen.blit(acc_val, (stat_box.x + stat_box.width - acc_val.get_width() - 25, row2_y - 2))
 
         # Stat 3: Pedagogical Encouragement Tip
         if getattr(self, 'no_cloud_questions', False):
@@ -353,12 +363,11 @@ class VictoryReportCard:
         else:
             tip_msg = "Review the concepts and replay the stage to hone your skills!"
 
-        avail_tip_w = stat_box.width - 24
-        tip_surf = b_font.render(tip_msg, True, (203, 213, 225))
-        if tip_surf.get_width() > avail_tip_w:
-            small_tip_font = self.get_font(13)
-            tip_surf = small_tip_font.render(tip_msg, True, (203, 213, 225))
-        self.screen.blit(tip_surf, tip_surf.get_rect(center=(stat_box.centerx, stat_box.y + 102)))
+        from .font_manager import fit_font
+        avail_tip_w = stat_box.width - 28
+        tip_font = fit_font("Comic Sans MS", tip_msg, avail_tip_w, 15, min_size=12, width=self.width, height=self.height)
+        tip_surf = tip_font.render(tip_msg, True, (203, 213, 225))
+        self.screen.blit(tip_surf, tip_surf.get_rect(center=(stat_box.centerx, stat_box.y + stat_box.height - int(28 * s))))
 
         # 1. Replay Button with Vector Replay Arc Icon
         rep_hov = self.replay_rect.collidepoint(cursor_pos)

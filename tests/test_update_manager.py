@@ -447,8 +447,8 @@ class TestUIIntegration(unittest.TestCase):
 
         # Render pause menu
         pause_menu.draw((512, 384))
-        # Modal height is 410px as per spec
-        self.assertEqual(pause_menu.modal_h, 410)
+        # Modal height is 460px for expanded Grade 2 layout
+        self.assertEqual(pause_menu.modal_h, 460)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ from screens.quarter3 import Quarter3
 from screens.quarter4 import Quarter4
 from core.camera_system import LoLCamera
 from core.pathfinder_guide import QuestPathfinderGuide
-from core.font_manager import get_font
+from core.font_manager import get_font, get_scaled_font
 from core.paths import get_base_dir
 from core.visual_effects import (
     DustParticleSystem,
@@ -117,15 +117,15 @@ class StageSelect:
         self._summ_modal_back_rect = None
 
         # Modal Fonts (Cached once at startup for 60 FPS APU rendering)
-        self.modal_title_font = get_font("Comic Sans MS", 22, bold=True)
-        self.modal_subtitle_font = get_font("Comic Sans MS", 14)
-        self.modal_realm_tag_font = get_font("Comic Sans MS", 12, bold=True)
-        self.modal_card_title_font = get_font("Comic Sans MS", 18, bold=True)
-        self.modal_card_subtitle_font = get_font("Comic Sans MS", 12)
-        self.modal_card_info_font = get_font("Comic Sans MS", 12)
-        self.modal_card_bold_font = get_font("Comic Sans MS", 13, bold=True)
-        self.modal_btn_font = get_font("Comic Sans MS", 14, bold=True)
-        self.modal_close_font = get_font("Comic Sans MS", 16, bold=True)
+        self.modal_title_font = get_scaled_font("Comic Sans MS", 22, bold=True, width=self.width, height=self.height)
+        self.modal_subtitle_font = get_scaled_font("Comic Sans MS", 14, width=self.width, height=self.height)
+        self.modal_realm_tag_font = get_scaled_font("Comic Sans MS", 12, bold=True, width=self.width, height=self.height)
+        self.modal_card_title_font = get_scaled_font("Comic Sans MS", 18, bold=True, width=self.width, height=self.height)
+        self.modal_card_subtitle_font = get_scaled_font("Comic Sans MS", 12, width=self.width, height=self.height)
+        self.modal_card_info_font = get_scaled_font("Comic Sans MS", 12, width=self.width, height=self.height)
+        self.modal_card_bold_font = get_scaled_font("Comic Sans MS", 13, bold=True, width=self.width, height=self.height)
+        self.modal_btn_font = get_scaled_font("Comic Sans MS", 14, bold=True, width=self.width, height=self.height)
+        self.modal_close_font = get_scaled_font("Comic Sans MS", 16, bold=True, width=self.width, height=self.height)
 
         # Typewriter Dialogue State
         self.dialogue_char_index = 0.0
@@ -2214,9 +2214,12 @@ class StageSelect:
         if is_fist_charging:
             hold_pct = min(1.0, max(0.0, (time.time() - self.fist_start_time) / max(0.01, getattr(self, 'CLICK_HOLD_TIME', 0.9))))
 
+        from core.font_manager import get_ui_scale, fit_font
+        s = get_ui_scale(self.width, self.height)
+
         # 2. Modal Frame
-        modal_w = min(1080, max(680, self.width - 60))
-        modal_h = min(490, max(420, self.height - 60))
+        modal_w = min(int(1160 * s), max(680, self.width - 40))
+        modal_h = min(int(560 * s), max(460, self.height - 32))
         modal_x = (self.width - modal_w) // 2
         modal_y = (self.height - modal_h) // 2
         modal_rect = pygame.Rect(modal_x, modal_y, modal_w, modal_h)
@@ -2231,14 +2234,14 @@ class StageSelect:
         pygame.draw.rect(self.screen, (30, 41, 59), inner_rect, 1, border_radius=20)
 
         # 3. Inner Header Bar
-        hdr_h = 74
+        hdr_h = int(84 * s)
         hdr_rect = pygame.Rect(modal_x + 8, modal_y + 8, modal_w - 16, hdr_h)
         pygame.draw.rect(self.screen, theme["header_bg"], hdr_rect, border_top_left_radius=16, border_top_right_radius=16, border_bottom_left_radius=10, border_bottom_right_radius=10)
         # Top shine sheen line
         pygame.draw.line(self.screen, theme["accent_light"], (hdr_rect.x + 16, hdr_rect.y + 2), (hdr_rect.right - 16, hdr_rect.y + 2), 2)
 
         # Realm Tag Badge (Left)
-        tag_rect = pygame.Rect(modal_x + 24, modal_y + 18, 96, 26)
+        tag_rect = pygame.Rect(modal_x + 22, modal_y + int(18 * s), int(108 * s), int(30 * s))
         pygame.draw.rect(self.screen, theme["badge_bg"], tag_rect, border_radius=8)
         pygame.draw.rect(self.screen, theme["accent_light"], tag_rect, 1, border_radius=8)
         tag_surf = self.modal_realm_tag_font.render(theme["label"], True, (255, 255, 255))
@@ -2246,38 +2249,42 @@ class StageSelect:
 
         # Header Title (Centered)
         title_txt = f"{theme['realm']} : ASSESSMENT SELECTION"
-        t_surf = self.modal_title_font.render(title_txt, True, (251, 191, 36))
-        t_rect = t_surf.get_rect(center=(modal_x + modal_w // 2, modal_y + 28))
+        max_title_w = max(240, modal_w - int(290 * s))
+        title_font = fit_font("Comic Sans MS", title_txt, max_title_w, 22, min_size=16, bold=True, width=self.width, height=self.height)
+        t_surf = title_font.render(title_txt, True, (251, 191, 36))
+        t_rect = t_surf.get_rect(center=(modal_x + modal_w // 2, modal_y + int(31 * s)))
         self.screen.blit(t_surf, t_rect)
 
         # Star emblems on sides of title
-        draw_vector_star(self.screen, t_rect.left - 20, t_rect.centery, radius=8, color=(251, 191, 36), outline_color=(255, 255, 255))
-        draw_vector_star(self.screen, t_rect.right + 20, t_rect.centery, radius=8, color=(251, 191, 36), outline_color=(255, 255, 255))
+        draw_vector_star(self.screen, t_rect.left - int(20 * s), t_rect.centery, radius=int(8 * s), color=(251, 191, 36), outline_color=(255, 255, 255))
+        draw_vector_star(self.screen, t_rect.right + int(20 * s), t_rect.centery, radius=int(8 * s), color=(251, 191, 36), outline_color=(255, 255, 255))
 
         # Header Subtitle (Centered)
         sub_txt = f"Realm: {theme['topic']}  •  Choose your assessment quest!"
-        sub_surf = self.modal_subtitle_font.render(sub_txt, True, (226, 232, 240))
-        self.screen.blit(sub_surf, sub_surf.get_rect(center=(modal_x + modal_w // 2, modal_y + 56)))
+        sub_font = fit_font("Comic Sans MS", sub_txt, modal_w - int(120 * s), 14, min_size=12, width=self.width, height=self.height)
+        sub_surf = sub_font.render(sub_txt, True, (226, 232, 240))
+        self.screen.blit(sub_surf, sub_surf.get_rect(center=(modal_x + modal_w // 2, modal_y + int(64 * s))))
 
-        # Close Button (Top Right '✕')
-        self._summ_modal_close_rect = pygame.Rect(modal_x + modal_w - 48, modal_y + 16, 32, 32)
+        # Close Button (Top Right 'X')
+        c_sz = int(34 * s)
+        self._summ_modal_close_rect = pygame.Rect(modal_x + modal_w - c_sz - 16, modal_y + int(16 * s), c_sz, c_sz)
         close_hov = cursor_active and self._summ_modal_close_rect.collidepoint(self.cursor_pos)
         close_bg = (225, 29, 72) if close_hov else (51, 65, 85)
         close_bdr = (255, 255, 255) if close_hov else (148, 163, 184)
-        pygame.draw.rect(self.screen, close_bg, self._summ_modal_close_rect, border_radius=16)
-        pygame.draw.rect(self.screen, close_bdr, self._summ_modal_close_rect, 2 if close_hov else 1, border_radius=16)
+        pygame.draw.rect(self.screen, close_bg, self._summ_modal_close_rect, border_radius=c_sz // 2)
+        pygame.draw.rect(self.screen, close_bdr, self._summ_modal_close_rect, 2 if close_hov else 1, border_radius=c_sz // 2)
         c_txt = self.modal_close_font.render("✕", True, (255, 255, 255))
         self.screen.blit(c_txt, c_txt.get_rect(center=self._summ_modal_close_rect.center))
 
         if close_hov and is_fist_charging and hold_pct > 0.05:
-            arc_r = 14
+            arc_r = int(15 * s)
             pygame.draw.arc(self.screen, (253, 224, 71), pygame.Rect(self._summ_modal_close_rect.centerx - arc_r, self._summ_modal_close_rect.centery - arc_r, arc_r * 2, arc_r * 2), 0, math.pi * 2 * hold_pct, 3)
 
         # 4. 4 Assessment Cards side by side
-        card_gap = 14
-        card_w = (modal_w - 48 - (card_gap * 3)) // 4
-        cards_y = modal_y + 92
-        card_h = modal_h - 150
+        card_gap = int(14 * s)
+        card_w = (modal_w - int(48 * s) - (card_gap * 3)) // 4
+        cards_y = modal_y + hdr_h + int(18 * s)
+        card_h = modal_h - hdr_h - int(84 * s)
 
         for i, card in enumerate(self.summative_modal_cards):
             c_x = modal_x + 24 + i * (card_w + card_gap)
@@ -2322,7 +2329,7 @@ class StageSelect:
                 pygame.draw.line(self.screen, sheen_col, (c_top_sheen.x + 8, c_top_sheen.y), (c_top_sheen.right - 8, c_top_sheen.y), 1)
 
             # Top Status Pill
-            pill_rect = pygame.Rect(c_x + 14, cards_y + 12, card_w - 28, 26)
+            pill_rect = pygame.Rect(c_x + 14, cards_y + int(12 * s), card_w - 28, int(28 * s))
             if not available:
                 pygame.draw.rect(self.screen, (30, 41, 59), pill_rect, border_radius=8)
                 pygame.draw.rect(self.screen, (51, 65, 85), pill_rect, 1, border_radius=8)
@@ -2350,8 +2357,8 @@ class StageSelect:
 
             # Emblem Circle (Center Icon)
             emblem_cx = c_x + card_w // 2
-            emblem_cy = cards_y + 64
-            emblem_r = 21
+            emblem_cy = cards_y + int(68 * s)
+            emblem_r = int(22 * s)
 
             if not available:
                 pygame.draw.circle(self.screen, (23, 33, 53), (emblem_cx, emblem_cy), emblem_r)
@@ -2379,8 +2386,9 @@ class StageSelect:
 
             # Assessment Title
             st_col = (255, 255, 255) if (unlocked and available) else (148, 163, 184)
-            st_surf = self.modal_card_title_font.render(card["title"], True, st_col)
-            self.screen.blit(st_surf, st_surf.get_rect(center=(emblem_cx, cards_y + 98)))
+            st_font = fit_font("Comic Sans MS", card["title"], card_w - 20, 18, min_size=13, bold=True, width=self.width, height=self.height)
+            st_surf = st_font.render(card["title"], True, st_col)
+            self.screen.blit(st_surf, st_surf.get_rect(center=(emblem_cx, cards_y + int(106 * s))))
 
             # Capacity / PTS Badge
             cap_col = (56, 189, 248) if (unlocked and available) else (71, 85, 105)
@@ -2390,38 +2398,42 @@ class StageSelect:
             else:
                 q_word = "Question" if card_q_cnt == 1 else "Questions"
                 cap_text = f"{card_q_cnt} {q_word} • 100 PTS"
-            cap_surf = self.modal_card_subtitle_font.render(cap_text, True, cap_col)
-            self.screen.blit(cap_surf, cap_surf.get_rect(center=(emblem_cx, cards_y + 118)))
+            cap_font = fit_font("Comic Sans MS", cap_text, card_w - 20, 12, min_size=10, width=self.width, height=self.height)
+            cap_surf = cap_font.render(cap_text, True, cap_col)
+            self.screen.blit(cap_surf, cap_surf.get_rect(center=(emblem_cx, cards_y + int(134 * s))))
 
             # Divider line
-            divider_y = cards_y + 132
+            divider_y = cards_y + int(152 * s)
             pygame.draw.line(self.screen, border_col, (c_x + 16, divider_y), (c_x + card_w - 16, divider_y), 1)
 
             # Middle Stats / Description Area
+            row_step = int(26 * s)
             if not available:
-                u_txt1 = self.modal_card_info_font.render("Awaiting Questions", True, (148, 163, 184))
-                u_txt2 = self.modal_card_info_font.render("Not yet uploaded in cloud", True, (100, 116, 139))
-                u_txt3 = self.modal_card_info_font.render("by teacher yet", True, (100, 116, 139))
-                self.screen.blit(u_txt1, u_txt1.get_rect(center=(emblem_cx, divider_y + 20)))
-                self.screen.blit(u_txt2, u_txt2.get_rect(center=(emblem_cx, divider_y + 42)))
-                self.screen.blit(u_txt3, u_txt3.get_rect(center=(emblem_cx, divider_y + 64)))
+                u_f = fit_font("Comic Sans MS", "Not yet uploaded in cloud", card_w - 22, 12, min_size=10, width=self.width, height=self.height)
+                u_txt1 = u_f.render("Awaiting Questions", True, (148, 163, 184))
+                u_txt2 = u_f.render("Not yet uploaded in cloud", True, (100, 116, 139))
+                u_txt3 = u_f.render("by teacher yet", True, (100, 116, 139))
+                self.screen.blit(u_txt1, u_txt1.get_rect(center=(emblem_cx, divider_y + row_step)))
+                self.screen.blit(u_txt2, u_txt2.get_rect(center=(emblem_cx, divider_y + row_step * 2)))
+                self.screen.blit(u_txt3, u_txt3.get_rect(center=(emblem_cx, divider_y + row_step * 3)))
             elif not unlocked:
-                l_txt1 = self.modal_card_info_font.render("Challenge Tier Locked", True, (148, 163, 184))
-                l_txt2 = self.modal_card_bold_font.render(f"Pass Assessment {s_num - 1}", True, (245, 158, 11))
-                l_txt3 = self.modal_card_info_font.render("to unlock this quest!", True, (148, 163, 184))
-                self.screen.blit(l_txt1, l_txt1.get_rect(center=(emblem_cx, divider_y + 20)))
-                self.screen.blit(l_txt2, l_txt2.get_rect(center=(emblem_cx, divider_y + 42)))
-                self.screen.blit(l_txt3, l_txt3.get_rect(center=(emblem_cx, divider_y + 64)))
+                l_f = fit_font("Comic Sans MS", "Challenge Tier Locked", card_w - 22, 12, min_size=10, width=self.width, height=self.height)
+                l_bf = fit_font("Comic Sans MS", f"Pass Assessment {s_num - 1}", card_w - 22, 13, min_size=11, bold=True, width=self.width, height=self.height)
+                l_txt1 = l_f.render("Challenge Tier Locked", True, (148, 163, 184))
+                l_txt2 = l_bf.render(f"Pass Assessment {s_num - 1}", True, (245, 158, 11))
+                l_txt3 = l_f.render("to unlock this quest!", True, (148, 163, 184))
+                self.screen.blit(l_txt1, l_txt1.get_rect(center=(emblem_cx, divider_y + row_step)))
+                self.screen.blit(l_txt2, l_txt2.get_rect(center=(emblem_cx, divider_y + row_step * 2)))
+                self.screen.blit(l_txt3, l_txt3.get_rect(center=(emblem_cx, divider_y + row_step * 3)))
             elif completed:
-                s_txt = self.modal_card_bold_font.render(f"Best Score: {score}/{tot}", True, (74, 222, 128))
-                p_txt = self.modal_card_info_font.render(f"Accuracy: {pct:.0f}% ({points} PTS)", True, (226, 232, 240))
-                self.screen.blit(s_txt, s_txt.get_rect(center=(emblem_cx, divider_y + 18)))
-                self.screen.blit(p_txt, p_txt.get_rect(center=(emblem_cx, divider_y + 38)))
+                s_f = fit_font("Comic Sans MS", f"Best Score: {score}/{tot}", card_w - 22, 13, min_size=11, bold=True, width=self.width, height=self.height)
+                p_f = fit_font("Comic Sans MS", f"Accuracy: {pct:.0f}% ({points} PTS)", card_w - 22, 12, min_size=10, width=self.width, height=self.height)
+                s_txt = s_f.render(f"Best Score: {score}/{tot}", True, (74, 222, 128))
+                p_txt = p_f.render(f"Accuracy: {pct:.0f}% ({points} PTS)", True, (226, 232, 240))
+                self.screen.blit(s_txt, s_txt.get_rect(center=(emblem_cx, divider_y + row_step)))
+                self.screen.blit(p_txt, p_txt.get_rect(center=(emblem_cx, divider_y + row_step * 2)))
 
-                # 3 Stars based on accuracy tier:
-                # 3 Stars: >= 80%
-                # 2 Stars: >= 60%
-                # 1 Star:  < 60%
+                # 3 Stars based on accuracy tier
                 if pct >= 80.0:
                     star_count = 3
                 elif pct >= 60.0:
@@ -2429,26 +2441,29 @@ class StageSelect:
                 else:
                     star_count = 1
 
-                star_y = divider_y + 60
-                draw_vector_star(self.screen, emblem_cx - 20, star_y, radius=6, 
-                                 color=(251, 191, 36) if star_count >= 2 else (51, 65, 85), 
+                star_y = divider_y + row_step * 3 + int(4 * s)
+                draw_vector_star(self.screen, emblem_cx - int(22 * s), star_y, radius=int(7 * s),
+                                 color=(251, 191, 36) if star_count >= 2 else (51, 65, 85),
                                  outline_color=(254, 240, 138) if star_count >= 2 else (71, 85, 105))
-                draw_vector_star(self.screen, emblem_cx, star_y, radius=8, 
-                                 color=(251, 191, 36) if star_count >= 1 else (51, 65, 85), 
+                draw_vector_star(self.screen, emblem_cx, star_y, radius=int(9 * s),
+                                 color=(251, 191, 36) if star_count >= 1 else (51, 65, 85),
                                  outline_color=(255, 255, 255) if star_count >= 1 else (71, 85, 105))
-                draw_vector_star(self.screen, emblem_cx + 20, star_y, radius=6, 
-                                 color=(251, 191, 36) if star_count >= 3 else (51, 65, 85), 
+                draw_vector_star(self.screen, emblem_cx + int(22 * s), star_y, radius=int(7 * s),
+                                 color=(251, 191, 36) if star_count >= 3 else (51, 65, 85),
                                  outline_color=(254, 240, 138) if star_count >= 3 else (71, 85, 105))
             else:
-                r_txt1 = self.modal_card_info_font.render("Grade 2 Math Quest", True, (226, 232, 240))
-                r_txt2 = self.modal_card_info_font.render(f"{card_q_cnt} Interactive Problems", True, (148, 163, 184))
-                r_txt3 = self.modal_card_bold_font.render("Earn Up to 100 PTS ★", True, (251, 191, 36))
-                self.screen.blit(r_txt1, r_txt1.get_rect(center=(emblem_cx, divider_y + 20)))
-                self.screen.blit(r_txt2, r_txt2.get_rect(center=(emblem_cx, divider_y + 42)))
-                self.screen.blit(r_txt3, r_txt3.get_rect(center=(emblem_cx, divider_y + 64)))
+                r_f = fit_font("Comic Sans MS", f"{card_q_cnt} Interactive Problems", card_w - 22, 12, min_size=10, width=self.width, height=self.height)
+                r_bf = fit_font("Comic Sans MS", "Earn Up to 100 PTS ★", card_w - 22, 13, min_size=11, bold=True, width=self.width, height=self.height)
+                r_txt1 = r_f.render("Grade 2 Math Quest", True, (226, 232, 240))
+                r_txt2 = r_f.render(f"{card_q_cnt} Interactive Problems", True, (148, 163, 184))
+                r_txt3 = r_bf.render("Earn Up to 100 PTS ★", True, (251, 191, 36))
+                self.screen.blit(r_txt1, r_txt1.get_rect(center=(emblem_cx, divider_y + row_step)))
+                self.screen.blit(r_txt2, r_txt2.get_rect(center=(emblem_cx, divider_y + row_step * 2)))
+                self.screen.blit(r_txt3, r_txt3.get_rect(center=(emblem_cx, divider_y + row_step * 3)))
 
             # Card Button at bottom
-            btn_rect = pygame.Rect(c_x + 14, cards_y + card_h - 48, card_w - 28, 38)
+            btn_h = int(42 * s)
+            btn_rect = pygame.Rect(c_x + 14, cards_y + card_h - btn_h - int(10 * s), card_w - 28, btn_h)
             card["btn_rect"] = btn_rect
             if not available:
                 pygame.draw.rect(self.screen, (30, 41, 59), btn_rect, border_radius=10)
@@ -2484,8 +2499,8 @@ class StageSelect:
                 pygame.draw.rect(self.screen, (253, 224, 71), bar_rect, border_radius=2)
 
         # 5. Bottom Action Bar: Back to Plaza button & Keyboard hints
-        back_w, back_h = 240, 40
-        back_y = modal_y + modal_h - 52
+        back_w, back_h = int(260 * s), int(44 * s)
+        back_y = modal_y + modal_h - back_h - int(12 * s)
         self._summ_modal_back_rect = pygame.Rect(modal_x + (modal_w - back_w) // 2, back_y, back_w, back_h)
         back_hov = cursor_active and self._summ_modal_back_rect.collidepoint(self.cursor_pos)
         back_bg = (71, 85, 105) if back_hov else (51, 65, 85)
@@ -4483,9 +4498,13 @@ class StageSelect:
             self._completed_quarters = completed
             self.completed_quarters = completed
 
+        from core.font_manager import get_ui_scale
+        _hs = get_ui_scale(self.width, self.height)
+        hud_font = get_scaled_font("Comic Sans MS", 16, bold=True, width=self.width, height=self.height)
         # Draw Top HUD Stage Progress Tracker (Enlarged for Grade 2 with generous breathing room)
         num_cleared = min(3, sum(1 for q in ['quarter1', 'quarter2', 'quarter3'] if self.is_quarter_completed(q)))
-        hud_w, hud_h = 350, 42
+        hud_w = int(420 * _hs)
+        hud_h = max(int(44 * _hs), hud_font.get_height() + 14)
         hud_x = (self.width - hud_w) // 2
         hud_y = 12
         hud_rect = pygame.Rect(hud_x, hud_y, hud_w, hud_h)
@@ -4494,16 +4513,15 @@ class StageSelect:
 
         if getattr(self, '_cached_num_cleared', None) != num_cleared:
             self._cached_num_cleared = num_cleared
-            hud_font = get_font("Comic Sans MS", 16, bold=True)
             self._cached_t_surf = hud_font.render(f"Quarters Mastered: {num_cleared}/3", True, (241, 245, 249))
-        self.screen.blit(self._cached_t_surf, (hud_x + 16, hud_y + 9))
+        self.screen.blit(self._cached_t_surf, (hud_x + int(18 * _hs), hud_y + (hud_h - self._cached_t_surf.get_height()) // 2))
 
         # 3 Golden Stars / Gem Medals (Native Vector Iconography Engine - Enlarged for Grade 2)
         from core.vector_icons import draw_vector_star
-        star_x = hud_x + 258
+        star_x = hud_x + int(312 * _hs)
         for i in range(3):
             is_on = i < num_cleared
-            cx = star_x + i * 26
+            cx = star_x + i * int(30 * _hs)
             cy = hud_y + hud_h // 2
             if is_on:
                 draw_vector_star(self.screen, cx, cy, radius=8, color=(255, 215, 0), outline_color=(254, 240, 138))

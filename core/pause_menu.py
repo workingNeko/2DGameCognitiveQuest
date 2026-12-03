@@ -23,39 +23,56 @@ class InGamePauseMenu:
         self.is_paused = False
         self.showing_controls = False
 
+        from .font_manager import get_ui_scale
+        s = get_ui_scale(self.width, self.height)
+
         # Top-right Pause Button
-        self.btn_w = 114
-        self.btn_h = 36
-        self.btn_x = self.width - self.btn_w - 20
-        self.btn_y = 18
+        pause_font = self.get_font(15, bold=True)
+        self.btn_w = max(int(122 * s), pause_font.size("PAUSE")[0] + int(28 * s))
+        self.btn_h = max(int(38 * s), pause_font.get_height() + int(12 * s))
+        self.btn_x = self.width - self.btn_w - int(20 * s)
+        self.btn_y = int(18 * s)
         self.pause_btn_rect = pygame.Rect(self.btn_x, self.btn_y, self.btn_w, self.btn_h)
+        self._ui_scale = s
 
         # Modal geometry
-        self.modal_w = 460
-        self.modal_h = 410
+        self.modal_w = min(self.width - 40, int(540 * s))
+        self.modal_h = min(self.height - 40, int(460 * s))
         self.modal_x = (self.width - self.modal_w) // 2
         self.modal_y = (self.height - self.modal_h) // 2
 
-        self.resume_rect = pygame.Rect(self.modal_x + 45, self.modal_y + 70, 370, 44)
-        self.restart_rect = pygame.Rect(self.modal_x + 45, self.modal_y + 126, 370, 44)
-        self.controls_rect = pygame.Rect(self.modal_x + 45, self.modal_y + 182, 370, 44)
-        self.audio_rect = pygame.Rect(self.modal_x + 45, self.modal_y + 238, 370, 44)
-        self.exit_rect = pygame.Rect(self.modal_x + 45, self.modal_y + 294, 370, 44)
+        btn_inner_w = self.modal_w - int(80 * s)
+        btn_h = int(48 * s)
+        btn_step = int(58 * s)
+        btn_top = self.modal_y + int(78 * s)
+        btn_x = self.modal_x + int(40 * s)
+        self.resume_rect = pygame.Rect(btn_x, btn_top, btn_inner_w, btn_h)
+        self.restart_rect = pygame.Rect(btn_x, btn_top + btn_step, btn_inner_w, btn_h)
+        self.controls_rect = pygame.Rect(btn_x, btn_top + 2 * btn_step, btn_inner_w, btn_h)
+        self.audio_rect = pygame.Rect(btn_x, btn_top + 3 * btn_step, btn_inner_w, btn_h)
+        self.exit_rect = pygame.Rect(btn_x, btn_top + 4 * btn_step, btn_inner_w, btn_h)
 
         # Controls Guide Sub-modal geometry
-        self.guide_w = 560
-        self.guide_h = 420
+        self.guide_w = min(self.width - 40, int(700 * s))
+        self.guide_h = min(self.height - 40, int(480 * s))
         self.guide_x = (self.width - self.guide_w) // 2
         self.guide_y = (self.height - self.guide_h) // 2
-        self.guide_back_rect = pygame.Rect(self.guide_x + (self.guide_w - 220) // 2, self.guide_y + self.guide_h - 58, 220, 42)
+        gb_w, gb_h = int(260 * s), int(48 * s)
+        self.guide_back_rect = pygame.Rect(self.guide_x + (self.guide_w - gb_w) // 2, self.guide_y + self.guide_h - gb_h - int(16 * s), gb_w, gb_h)
+
+    def get_guide_btn_rect(self):
+        """Returns the [?] Guide button rect positioned safely left of the Pause button."""
+        s = getattr(self, "_ui_scale", 1.0)
+        gw = int(124 * s)
+        return pygame.Rect(self.pause_btn_rect.left - gw - int(12 * s), self.pause_btn_rect.y, gw, self.pause_btn_rect.height)
 
     def update(self, dt=0.016):
         """Updates animation/state if needed."""
         pass
 
     def get_font(self, size, bold=False):
-        from .font_manager import get_font as fm_get_font
-        return fm_get_font("Comic Sans MS", size, bold=bold)
+        from .font_manager import get_scaled_font
+        return get_scaled_font("Comic Sans MS", size, bold=bold, width=self.width, height=self.height)
 
     def handle_event(self, event):
         """Processes keyboard toggle for pause (ESC or P)."""
@@ -201,8 +218,9 @@ class InGamePauseMenu:
         t_font = self.get_font(24, bold=True)
         btn_font = self.get_font(16, bold=True)
 
+        s = getattr(self, "_ui_scale", 1.0)
         title = t_font.render("GAME PAUSED", True, (255, 215, 0))
-        self.screen.blit(title, title.get_rect(center=(self.modal_x + self.modal_w // 2, self.modal_y + 36)))
+        self.screen.blit(title, title.get_rect(center=(self.modal_x + self.modal_w // 2, self.modal_y + int(38 * s))))
 
         # 1. Resume Button (Green)
         r_hov = self.resume_rect.collidepoint(cursor_pos)
@@ -246,9 +264,9 @@ class InGamePauseMenu:
 
         # Version watermark at bottom of pause modal
         from .version import APP_VERSION
-        v_font = self.get_font(12)
+        v_font = self.get_font(11)
         v_txt = v_font.render(f"Cognitive Quest v{APP_VERSION}", True, (100, 116, 139))
-        self.screen.blit(v_txt, v_txt.get_rect(center=(self.modal_x + self.modal_w // 2, self.modal_y + self.modal_h - 14)))
+        self.screen.blit(v_txt, v_txt.get_rect(center=(self.modal_x + self.modal_w // 2, self.modal_y + self.modal_h - int(18 * s))))
 
     def draw_controls_guide(self, cursor_pos=None):
         """Renders the comprehensive controls guide overlay."""
@@ -274,18 +292,20 @@ class InGamePauseMenu:
         ]
 
         from .font_manager import wrap_multiline_text
-        curr_y = self.guide_y + 68
+        h_lh = h_font.get_linesize() + 2
+        b_lh = b_font.get_linesize() + 2
+        curr_y = self.guide_y + t_font.get_linesize() + 34
         for name, desc, col in controls_data:
             badge = h_font.render(name, True, col)
             self.screen.blit(badge, (self.guide_x + 30, curr_y))
-            curr_y += 24
+            curr_y += h_lh
 
             desc_lines = wrap_multiline_text(desc, b_font, self.guide_w - 60)
             for dl in desc_lines:
                 desc_surf = b_font.render(dl, True, (241, 245, 249))
                 self.screen.blit(desc_surf, (self.guide_x + 30, curr_y))
-                curr_y += 20
-            curr_y += 8
+                curr_y += b_lh
+            curr_y += 10
 
         # Back Button
         b_hov = self.guide_back_rect.collidepoint(cursor_pos)
