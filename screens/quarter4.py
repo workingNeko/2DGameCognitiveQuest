@@ -2275,19 +2275,22 @@ class Quarter4:
                         data["anim_timer"] = 0
                         data["anim_frame"] = (data["anim_frame"] + 1) % len(data["frames"])
 
-        # Update Instruction Modal & handle Fist Hold dismiss
+        # Update Instruction Modal & handle Fist Hold dismiss / gesture scroll
         if getattr(self, 'instruction_modal', None) and self.instruction_modal.is_visible:
-            fist_pct = 0.0
             is_fist = (getattr(self, 'current_gesture', '') == "FIST") or getattr(self, 'fist_closed', False)
-            if is_fist and getattr(self, 'fist_start_time', 0) > 0:
-                elapsed = time.time() - self.fist_start_time
-                fist_pct = min(1.0, elapsed / self.CLICK_HOLD_TIME)
-                if elapsed >= self.CLICK_HOLD_TIME:
-                    self.instruction_modal.handle_fist_hold(is_fist, elapsed, self.CLICK_HOLD_TIME, cursor_pos=self.cursor_pos)
-                    self.fist_start_time = 0
-                    if hasattr(self, 'sync_ui_state'):
-                        self.sync_ui_state()
-            self.instruction_modal.update(dt, self.cursor_pos, fist_pct)
+            elapsed = time.time() - self.fist_start_time if (is_fist and getattr(self, 'fist_start_time', 0) > 0) else 0.0
+            fist_pct = min(1.0, elapsed / self.CLICK_HOLD_TIME) if elapsed > 0 else 0.0
+            if self.instruction_modal.update(dt, self.cursor_pos, fist_pct, is_fist=is_fist):
+                self.fist_start_time = 0
+                if getattr(self, 'main_menu', None):
+                    self.main_menu.fist_start_time = time.time()
+                    self.main_menu.click_ready = False
+                return
+            if is_fist and elapsed >= self.CLICK_HOLD_TIME:
+                self.instruction_modal.handle_fist_hold(is_fist, elapsed, self.CLICK_HOLD_TIME, cursor_pos=self.cursor_pos)
+                self.fist_start_time = 0
+                if hasattr(self, 'sync_ui_state'):
+                    self.sync_ui_state()
             return
 
         # Update NPC Greeting Dialog & handle Fist Hold to start question

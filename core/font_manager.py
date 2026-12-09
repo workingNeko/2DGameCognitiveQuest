@@ -12,7 +12,7 @@ from collections import OrderedDict
 import pygame
 
 _FONT_CACHE = {}
-_FONT_BYTES_CACHE = {}
+_FONT_META_CACHE = {}
 _FONT_GEN = 0
 _USER_FONT_FAMILY = None
 _USER_FONT_PATH = None
@@ -433,6 +433,16 @@ _TEXT_SIZE_CACHE = OrderedDict()
 _MAX_TEXT_CACHE = 3000
 
 
+def _metrics_empty(metrics_list):
+    """Returns True if FreeType reports no visible bounding box for all sample chars."""
+    if not metrics_list:
+        return True
+    for m in metrics_list:
+        if m is not None and (m[0] != m[1] or m[2] != m[3]):
+            return False
+    return True
+
+
 class SafeFont(_ORIG_FONT):
     """
     Drop-in subclass of pygame.font.Font that sanitizes unrenderable glyphs
@@ -442,6 +452,10 @@ class SafeFont(_ORIG_FONT):
     """
     def __init__(self, filename_or_fileobj=None, size=16, bold=False, italic=False):
         super().__init__(filename_or_fileobj, size)
+        try:
+            self._force_uppercase = _metrics_empty(self.metrics("az")) and not _metrics_empty(self.metrics("AZ"))
+        except Exception:
+            self._force_uppercase = False
         if bold:
             try:
                 self.set_bold(True)
@@ -453,8 +467,14 @@ class SafeFont(_ORIG_FONT):
             except Exception:
                 pass
 
-    def render(self, text, antialias, color, background=None):
+    def _prepare_text(self, text):
         clean = sanitize_text(text)
+        if clean and self._force_uppercase:
+            clean = clean.upper()
+        return clean
+
+    def render(self, text, antialias, color, background=None):
+        clean = self._prepare_text(text)
         if not clean:
             h = max(1, self.get_height()) if hasattr(self, 'get_height') else 16
             return pygame.Surface((0, h), pygame.SRCALPHA)
@@ -499,7 +519,7 @@ class SafeFont(_ORIG_FONT):
         return surf
 
     def size(self, text):
-        clean = sanitize_text(text)
+        clean = self._prepare_text(text)
         if not clean:
             h = max(1, self.get_height()) if hasattr(self, 'get_height') else 16
             return (0, h)
@@ -624,13 +644,41 @@ def fit_font(name, text, max_width, start_size, min_size=14, bold=False, italic=
     return getter(eff_min)
 
 
+def _get_custom_font_meta(font_path):
+    """Loads custom font bytes once and computes safe width/bold scaling against baseline UI metrics."""
+    meta = _FONT_META_CACHE.get(font_path)
+    if meta is not None:
+        return meta
+    with open(font_path, "rb") as fh:
+        raw = fh.read()
+    size_scale = 1.0
+    allow_bold = True
+    try:
+        probe = _ORIG_FONT(io.BytesIO(raw), 20)
+        upper_only = _metrics_empty(probe.metrics("az")) and not _metrics_empty(probe.metrics("AZ"))
+        sample = "GAME & SOUND SETTINGS" if upper_only else "Game & Sound Settings"
+        custom_w = probe.size(sample)[0]
+        base_font = _ORIG_SYSFONT("Comic Sans MS", 20, bold=True) if _ORIG_SYSFONT else None
+        base_w = base_font.size("Game & Sound Settings")[0] if base_font else 229
+        if custom_w > 0 and base_w > 0:
+            ratio = custom_w / float(base_w)
+            if ratio > 1.18:
+                size_scale = max(0.55, (1.12 * base_w) / float(custom_w))
+            if ratio > 1.25:
+                # Wide display fonts already have heavy stroke weights; synthetic bold smears small text
+                allow_bold = False
+    except Exception:
+        pass
+    meta = (raw, size_scale, allow_bold)
+    _FONT_META_CACHE[font_path] = meta
+    return meta
+
+
 def _load_custom_safefont(font_path, eff_size, eff_bold, italic):
-    raw = _FONT_BYTES_CACHE.get(font_path)
-    if raw is None:
-        with open(font_path, "rb") as fh:
-            raw = fh.read()
-        _FONT_BYTES_CACHE[font_path] = raw
-    return SafeFont(io.BytesIO(raw), eff_size, bold=eff_bold, italic=italic)
+    raw, size_scale, allow_bold = _get_custom_font_meta(font_path)
+    scaled_size = max(10 if eff_size > 10 else 8, int(round(eff_size * size_scale)))
+    use_bold = bool(eff_bold) if allow_bold else False
+    return SafeFont(io.BytesIO(raw), scaled_size, bold=use_bold, italic=italic)
 
 
 def get_font(name="Comic Sans MS", size=16, bold=False, italic=False):
@@ -761,7 +809,7 @@ def clear_font_cache():
     _USER_FONT_PATH = None
     _USER_FONT_OFFSET = None
     _FONT_CACHE.clear()
-    _FONT_BYTES_CACHE.clear()
+    _FONT_META_CACHE.clear()
     _TEXT_SURF_CACHE.clear()
     _TEXT_SIZE_CACHE.clear()
     _SANITIZE_CACHE.clear()

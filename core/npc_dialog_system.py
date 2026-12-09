@@ -127,6 +127,14 @@ class InstructionModal:
         self._dragging_scrollbar = False
         self._drag_start_y = 0
         self._drag_start_scroll = 0
+        self._gesture_dragging = False
+        self._gesture_scrolled = False
+        self._gesture_mode = "content"
+        self._gesture_drag_start_y = 0
+        self._gesture_drag_start_scroll = 0
+        self._drag_suppress_until = 0.0
+        self._last_scroll_click_t = 0.0
+        self._last_fist_scroll_t = 0.0
         self._card_rect = pygame.Rect(self.box_x, self.box_y, self.box_w, self.box_h)
         self._viewport_rect = None
         self._scroll_track_rect = None
@@ -170,6 +178,11 @@ class InstructionModal:
         self.scroll_y = 0
         self.max_scroll = 0
         self._dragging_scrollbar = False
+        self._gesture_dragging = False
+        self._gesture_scrolled = False
+        self._drag_suppress_until = 0.0
+        self._last_scroll_click_t = 0.0
+        self._last_fist_scroll_t = 0.0
         self.shown_count += 1
         try:
             self._compute_scroll_layout()
@@ -185,6 +198,8 @@ class InstructionModal:
         if self.active:
             self.active = False
             self._dragging_scrollbar = False
+            self._gesture_dragging = False
+            self._gesture_scrolled = False
             if self.audio_manager:
                 try:
                     self.audio_manager.play_sfx("click")
@@ -203,9 +218,71 @@ class InstructionModal:
         return self.active
 
     def update(self, dt=0.016, cursor_pos=None, fist_pct=0.0, **kwargs):
-        if self.active:
-            self.pulse += dt * 3.0
-            self.fist_hold_pct = kwargs.get("fist_hold_pct", fist_pct)
+        if not self.active:
+            self._gesture_dragging = False
+            self._gesture_scrolled = False
+            return False
+        self.pulse += dt * 3.0
+        raw_pct = kwargs.get("fist_hold_pct", fist_pct)
+        self.fist_hold_pct = raw_pct
+        is_fist = kwargs.get("is_fist")
+        if is_fist is None:
+            is_fist = bool(raw_pct and raw_pct > 0.0)
+
+        import time
+        now = time.monotonic()
+        if self.max_scroll <= 0:
+            self._compute_scroll_layout()
+
+        valid_pos = (
+            cursor_pos is not None
+            and isinstance(cursor_pos, (tuple, list))
+            and len(cursor_pos) >= 2
+            and isinstance(cursor_pos[0], (int, float))
+        )
+
+        # Camera gesture Grab-and-Drag / Scrollbar-Drag inside Guide card
+        if is_fist and valid_pos and self.max_scroll > 0:
+            if not self._gesture_dragging:
+                in_scroll_ctrl = bool(
+                    (self._scroll_track_rect and self._scroll_track_rect.inflate(20, 12).collidepoint(cursor_pos))
+                    or (self._scroll_thumb_rect and self._scroll_thumb_rect.inflate(16, 12).collidepoint(cursor_pos))
+                )
+                in_scroll_btn = bool(
+                    (self._scroll_up_rect and self._scroll_up_rect.collidepoint(cursor_pos))
+                    or (self._scroll_down_rect and self._scroll_down_rect.collidepoint(cursor_pos))
+                )
+                in_drag_area = bool(
+                    in_scroll_ctrl
+                    or (self._viewport_rect and self._viewport_rect.collidepoint(cursor_pos))
+                    or (self._card_rect and self._card_rect.collidepoint(cursor_pos) and not self.get_button_rect().collidepoint(cursor_pos))
+                )
+                if in_drag_area and not in_scroll_btn:
+                    self._gesture_dragging = True
+                    self._gesture_scrolled = False
+                    self._gesture_mode = "thumb" if in_scroll_ctrl else "content"
+                    self._gesture_drag_start_y = cursor_pos[1]
+                    self._gesture_drag_start_scroll = self.scroll_y
+            else:
+                dy_total = cursor_pos[1] - self._gesture_drag_start_y
+                threshold = 6.0 if self._gesture_mode == "thumb" else 14.0
+                if abs(dy_total) > threshold or self._gesture_scrolled:
+                    self._gesture_scrolled = True
+                    self._drag_suppress_until = now + 0.30
+                    self.fist_hold_pct = 0.0
+                    if self._gesture_mode == "thumb" and self._scroll_track_rect and self._scroll_thumb_rect:
+                        travel = max(1, self._scroll_track_rect.height - self._scroll_thumb_rect.height)
+                        new_y = self._gesture_drag_start_scroll + int((dy_total / travel) * self.max_scroll)
+                    else:
+                        new_y = int(self._gesture_drag_start_scroll - dy_total * 1.45)
+                    self.scroll_y = max(0, min(self.max_scroll, new_y))
+                    return True
+        else:
+            if self._gesture_scrolled:
+                self._drag_suppress_until = now + 0.25
+            self._gesture_dragging = False
+            self._gesture_scrolled = False
+        return False
 
     def get_button_rect(self):
         return pygame.Rect(self.btn_x, self.btn_y, self.btn_w, self.btn_h)
@@ -271,24 +348,27 @@ class InstructionModal:
             return cy, tip_lines
 
         calc_y, tip_lines = _measure(viewport_w)
+        btn_sz = max(32, int(38 * s_ui))
+        track_w = max(14, int(16 * s_ui))
+        thumb_w = max(18, int(22 * s_ui))
         content_card_w = viewport_w
         if calc_y > viewport_h:
-            content_card_w = viewport_w - 38
+            content_card_w = viewport_w - (btn_sz + 14)
             calc_y, tip_lines = _measure(content_card_w)
 
         self.max_scroll = max(0, calc_y - viewport_h)
         self.scroll_y = max(0, min(self.max_scroll, self.scroll_y))
 
         if self.max_scroll > 0:
-            ctrl_x = viewport_rect.right - 28
-            self._scroll_up_rect = pygame.Rect(ctrl_x, content_top, 28, 28)
-            self._scroll_down_rect = pygame.Rect(ctrl_x, content_bottom - 28, 28, 28)
-            track_y = self._scroll_up_rect.bottom + 6
-            track_h = max(24, self._scroll_down_rect.top - 6 - track_y)
-            self._scroll_track_rect = pygame.Rect(ctrl_x + 8, track_y, 12, track_h)
-            thumb_h = max(24, int(track_h * (viewport_h / max(1, calc_y))))
+            ctrl_x = viewport_rect.right - btn_sz
+            self._scroll_up_rect = pygame.Rect(ctrl_x, content_top, btn_sz, btn_sz)
+            self._scroll_down_rect = pygame.Rect(ctrl_x, content_bottom - btn_sz, btn_sz, btn_sz)
+            track_y = self._scroll_up_rect.bottom + 8
+            track_h = max(24, self._scroll_down_rect.top - 8 - track_y)
+            self._scroll_track_rect = pygame.Rect(ctrl_x + (btn_sz - track_w) // 2, track_y, track_w, track_h)
+            thumb_h = max(28, int(track_h * (viewport_h / max(1, calc_y))))
             thumb_y = track_y + int((self.scroll_y / max(1, self.max_scroll)) * max(0, track_h - thumb_h))
-            self._scroll_thumb_rect = pygame.Rect(ctrl_x + 6, thumb_y, 16, thumb_h)
+            self._scroll_thumb_rect = pygame.Rect(ctrl_x + (btn_sz - thumb_w) // 2, thumb_y, thumb_w, thumb_h)
         else:
             self._scroll_up_rect = None
             self._scroll_down_rect = None
@@ -321,22 +401,32 @@ class InstructionModal:
     def handle_click(self, cursor_pos):
         if not self.active:
             return False
+        import time
+        now = time.monotonic()
+        if self._gesture_scrolled:
+            return True
+        if now < self._drag_suppress_until and not (cursor_pos is not None and len(cursor_pos) >= 2 and self.get_button_rect().collidepoint(cursor_pos)):
+            return True
         if cursor_pos is not None and isinstance(cursor_pos, (tuple, list)) and len(cursor_pos) >= 2:
             if self._scroll_up_rect and self._scroll_up_rect.collidepoint(cursor_pos):
-                self._scroll_by(-72)
+                self._scroll_by(-84)
+                self._last_scroll_click_t = now
                 return True
             if self._scroll_down_rect and self._scroll_down_rect.collidepoint(cursor_pos):
-                self._scroll_by(72)
+                self._scroll_by(84)
+                self._last_scroll_click_t = now
                 return True
-            if self._scroll_thumb_rect and self._scroll_thumb_rect.collidepoint(cursor_pos):
+            if self._scroll_thumb_rect and self._scroll_thumb_rect.inflate(10, 8).collidepoint(cursor_pos):
                 self._dragging_scrollbar = True
                 self._drag_start_y = cursor_pos[1]
                 self._drag_start_scroll = self.scroll_y
+                self._last_scroll_click_t = now
                 return True
-            if self._scroll_track_rect and self._scroll_track_rect.collidepoint(cursor_pos):
+            if self._scroll_track_rect and self._scroll_track_rect.inflate(12, 6).collidepoint(cursor_pos):
                 thumb = self._scroll_thumb_rect
                 step = -140 if (thumb is None or cursor_pos[1] < thumb.centery) else 140
                 self._scroll_by(step)
+                self._last_scroll_click_t = now
                 return True
             if self.get_button_rect().collidepoint(cursor_pos) or (self._card_rect and not self._card_rect.collidepoint(cursor_pos)):
                 self.hide()
@@ -397,13 +487,31 @@ class InstructionModal:
     def handle_fist_hold(self, is_fist, hold_time, click_hold_time, cursor_pos=None):
         if not self.active:
             return False
+        import time
+        now = time.monotonic()
+        if self._gesture_scrolled or now < self._drag_suppress_until:
+            return "scrolled"
         if is_fist and hold_time >= click_hold_time:
-            if cursor_pos is not None:
+            if cursor_pos is not None and isinstance(cursor_pos, (tuple, list)) and len(cursor_pos) >= 2:
                 if self._scroll_up_rect and self._scroll_up_rect.collidepoint(cursor_pos):
-                    self._scroll_by(-72)
+                    if now - self._last_scroll_click_t >= 0.22 and now - self._last_fist_scroll_t >= 0.22:
+                        self._scroll_by(-84)
+                        self._last_fist_scroll_t = now
                     return "scrolled"
                 if self._scroll_down_rect and self._scroll_down_rect.collidepoint(cursor_pos):
-                    self._scroll_by(72)
+                    if now - self._last_scroll_click_t >= 0.22 and now - self._last_fist_scroll_t >= 0.22:
+                        self._scroll_by(84)
+                        self._last_fist_scroll_t = now
+                    return "scrolled"
+                if (
+                    (self._scroll_thumb_rect and self._scroll_thumb_rect.inflate(10, 8).collidepoint(cursor_pos))
+                    or (self._scroll_track_rect and self._scroll_track_rect.inflate(12, 6).collidepoint(cursor_pos))
+                ):
+                    if now - self._last_scroll_click_t >= 0.22 and now - self._last_fist_scroll_t >= 0.22:
+                        thumb = self._scroll_thumb_rect
+                        step = -140 if (thumb is None or cursor_pos[1] < thumb.centery) else 140
+                        self._scroll_by(step)
+                        self._last_fist_scroll_t = now
                     return "scrolled"
             self.hide()
             return True
@@ -591,6 +699,7 @@ class InstructionModal:
         # ----------------------------------------------------
         # Scrollbar & Scroll Up / Down Buttons (if content overflows viewport)
         # ----------------------------------------------------
+        on_scroll_ui = False
         if self.max_scroll > 0 and self._scroll_track_rect and self._scroll_thumb_rect:
             up_r = self._scroll_up_rect
             dn_r = self._scroll_down_rect
@@ -598,33 +707,42 @@ class InstructionModal:
             can_dn = self.scroll_y < self.max_scroll
             up_hov = up_r.collidepoint(cursor_pos)
             dn_hov = dn_r.collidepoint(cursor_pos)
+            on_scroll_ui = up_hov or dn_hov or self._scroll_track_rect.inflate(12, 6).collidepoint(cursor_pos)
 
             # Up button
             up_bg = (51, 65, 85) if (up_hov and can_up) else ((30, 41, 59) if can_up else (15, 23, 42))
             up_col = (255, 255, 255) if up_hov else (theme["glow"] if can_up else (71, 85, 105))
-            pygame.draw.rect(self.screen, up_bg, up_r, border_radius=6)
-            pygame.draw.rect(self.screen, up_col, up_r, 2 if up_hov else 1, border_radius=6)
+            pygame.draw.rect(self.screen, up_bg, up_r, border_radius=8)
+            if up_hov and can_up and fist_hold_pct > 0.0:
+                fill_h = max(2, int(up_r.height * min(1.0, fist_hold_pct)))
+                pygame.draw.rect(self.screen, (250, 204, 21), pygame.Rect(up_r.x + 2, up_r.bottom - fill_h, up_r.width - 4, fill_h), border_radius=6)
+            pygame.draw.rect(self.screen, up_col, up_r, 2 if up_hov else 1, border_radius=8)
+            pad_x = max(8, up_r.width // 4)
+            pad_y = max(9, up_r.height // 4)
             pygame.draw.polygon(self.screen, up_col, [
-                (up_r.centerx, up_r.top + 8),
-                (up_r.left + 7, up_r.bottom - 8),
-                (up_r.right - 7, up_r.bottom - 8),
+                (up_r.centerx, up_r.top + pad_y),
+                (up_r.left + pad_x, up_r.bottom - pad_y),
+                (up_r.right - pad_x, up_r.bottom - pad_y),
             ])
 
             # Track & Thumb
-            pygame.draw.rect(self.screen, (30, 41, 59), self._scroll_track_rect, border_radius=6)
-            thumb_hov = self._scroll_thumb_rect.collidepoint(cursor_pos) or self._dragging_scrollbar
+            pygame.draw.rect(self.screen, (30, 41, 59), self._scroll_track_rect, border_radius=8)
+            thumb_hov = self._scroll_thumb_rect.collidepoint(cursor_pos) or self._dragging_scrollbar or self._gesture_scrolled
             thumb_col = (255, 255, 255) if thumb_hov else theme["glow"]
-            pygame.draw.rect(self.screen, thumb_col, self._scroll_thumb_rect, border_radius=6)
+            pygame.draw.rect(self.screen, thumb_col, self._scroll_thumb_rect, border_radius=8)
 
             # Down button
             dn_bg = (51, 65, 85) if (dn_hov and can_dn) else ((30, 41, 59) if can_dn else (15, 23, 42))
             dn_col = (255, 255, 255) if dn_hov else (theme["glow"] if can_dn else (71, 85, 105))
-            pygame.draw.rect(self.screen, dn_bg, dn_r, border_radius=6)
-            pygame.draw.rect(self.screen, dn_col, dn_r, 2 if dn_hov else 1, border_radius=6)
+            pygame.draw.rect(self.screen, dn_bg, dn_r, border_radius=8)
+            if dn_hov and can_dn and fist_hold_pct > 0.0:
+                fill_h = max(2, int(dn_r.height * min(1.0, fist_hold_pct)))
+                pygame.draw.rect(self.screen, (250, 204, 21), pygame.Rect(dn_r.x + 2, dn_r.bottom - fill_h, dn_r.width - 4, fill_h), border_radius=6)
+            pygame.draw.rect(self.screen, dn_col, dn_r, 2 if dn_hov else 1, border_radius=8)
             pygame.draw.polygon(self.screen, dn_col, [
-                (dn_r.left + 7, dn_r.top + 8),
-                (dn_r.right - 7, dn_r.top + 8),
-                (dn_r.centerx, dn_r.bottom - 8),
+                (dn_r.left + pad_x, dn_r.top + pad_y),
+                (dn_r.right - pad_x, dn_r.top + pad_y),
+                (dn_r.centerx, dn_r.bottom - pad_y),
             ])
 
         # ----------------------------------------------------
@@ -639,15 +757,17 @@ class InstructionModal:
         pygame.draw.rect(self.screen, btn_bg, btn_rect, border_radius=12)
         pygame.draw.rect(self.screen, (255, 255, 255) if is_hovered else theme["glow"], btn_rect, 2, border_radius=12)
 
-        # Fist hold progress fill
-        if fist_hold_pct > 0.0:
+        show_cta_fill = fist_hold_pct > 0.0 and not on_scroll_ui and (is_hovered or not (self._card_rect and self._card_rect.collidepoint(cursor_pos)))
+        if show_cta_fill:
             fill_w = max(1, int(self.btn_w * min(1.0, fist_hold_pct)))
             self.screen.blit(self._fill_bar_surf, (self.btn_x, self.btn_y), pygame.Rect(0, 0, fill_w, self.btn_h))
 
         btn_font = get_scaled_font("Comic Sans MS", 16, bold=True, width=self.width, height=self.height)
         btn_text = "Let's Begin Quest! >>" if not is_hovered else "Click or Hold Fist to Begin!"
-        if fist_hold_pct > 0.0:
+        if show_cta_fill:
             btn_text = f"Holding Fist: {int(fist_hold_pct * 100)}%"
+        elif self.max_scroll > 0 and self._gesture_scrolled:
+            btn_text = "Scrolling Guide..."
 
         btn_surf = btn_font.render(sanitize_text(btn_text), True, (255, 255, 255))
         b_rect = btn_surf.get_rect(center=btn_rect.center)

@@ -2978,11 +2978,16 @@ class Quarter1:
             hold_time = time.time() - self.fist_start_time if getattr(self, 'fist_start_time', 0) > 0 else 0.0
             is_fist = (getattr(self, 'current_gesture', '') == "FIST") or getattr(self, 'fist_closed', False)
             fist_pct = min(1.0, hold_time / self.CLICK_HOLD_TIME) if is_fist and hold_time > 0 else 0.0
+            if self.instruction_modal.update(dt, cursor_pos=self.cursor_pos, fist_pct=fist_pct, is_fist=is_fist):
+                self.fist_start_time = 0
+                if getattr(self, 'main_menu', None):
+                    self.main_menu.fist_start_time = time.time()
+                    self.main_menu.click_ready = False
+                return
             if is_fist and hold_time >= self.CLICK_HOLD_TIME:
                 self.instruction_modal.handle_fist_hold(is_fist, hold_time, self.CLICK_HOLD_TIME, cursor_pos=self.cursor_pos)
                 self.fist_start_time = 0
                 self.sync_ui_state()
-            self.instruction_modal.update(dt, cursor_pos=self.cursor_pos, fist_pct=fist_pct)
             return
 
         if hasattr(self, 'greeting_dialog') and self.greeting_dialog.is_active():

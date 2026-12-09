@@ -1096,6 +1096,7 @@ class MainMenu:
                 _pm = getattr(_cs, 'pause_menu', None)
                 _child_modal_open = bool(
                     (_pm and getattr(_pm, 'is_paused', False))
+                    or (getattr(_cs, 'instruction_modal', None) and getattr(_cs.instruction_modal, 'is_visible', False))
                     or getattr(_cs, 'quiz_state', 0) > 0
                     or getattr(_cs, 'demo_video_active', False)
                     or getattr(_cs, 'intro_dialog_open', False)

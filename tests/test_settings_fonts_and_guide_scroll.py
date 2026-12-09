@@ -205,6 +205,8 @@ class TestSettingsFontsAndGuideScroll(unittest.TestCase):
             # 7. Fist-hold on Scroll Up button scrolls UP without closing modal
             import time as _t
             q.instruction_modal.draw((10, 10))
+            q.instruction_modal._last_scroll_click_t = 0.0
+            q.instruction_modal._last_fist_scroll_t = 0.0
             q.cursor_pos = q.instruction_modal._scroll_up_rect.center
             q.current_gesture = "FIST"
             q.fist_closed = True
@@ -215,6 +217,29 @@ class TestSettingsFontsAndGuideScroll(unittest.TestCase):
             self.assertLess(q.instruction_modal.scroll_y, before_fist_up)
             q.current_gesture = "NONE"
             q.fist_closed = False
+            q.update()
+
+            # 7b. Camera fist-drag inside Guide viewport scrolls down & back up without closing modal
+            q.instruction_modal.scroll_y = 0
+            vp_center = q.instruction_modal._viewport_rect.center
+            q.cursor_pos = vp_center
+            q.current_gesture = "FIST"
+            q.fist_closed = True
+            q.fist_start_time = _t.time() - 0.1
+            q.update()
+            self.assertTrue(q.instruction_modal.is_visible)
+            q.fist_start_time = _t.time() - 1.0  # even if fist duration passes 0.9s while dragging, must NOT dismiss
+            q.cursor_pos = (vp_center[0], vp_center[1] - 80)
+            q.update()
+            self.assertTrue(q.instruction_modal.is_visible)
+            self.assertGreater(q.instruction_modal.scroll_y, 0)
+            q.cursor_pos = (vp_center[0], vp_center[1] + 20)
+            q.update()
+            self.assertTrue(q.instruction_modal.is_visible)
+            self.assertEqual(q.instruction_modal.scroll_y, 0)
+            q.current_gesture = "NONE"
+            q.fist_closed = False
+            q.update()
 
             # 8. Clicking CTA button closes cleanly
             btn_rect = q.instruction_modal.get_button_rect()
@@ -320,6 +345,20 @@ class TestSettingsFontsAndGuideScroll(unittest.TestCase):
                 fm.clear_font_cache()
                 self.assertNotIn("Classroom Friendly", sm.get_font_choices())
                 self.assertEqual(sm.get_font_family(), "Comic Sans MS")
+
+        # Verify uppercase-only bundled custom fonts (e.g. Kids Magazine.ttf) render lowercase text visibly & fit bounds
+        kids_src = get_asset_path("fonts", "Kids Magazine.ttf")
+        if os.path.isfile(kids_src):
+            self.assertIn("Kids Magazine", sm.get_font_choices())
+            sm.set_font_family("Kids Magazine")
+            sm.set_font_size_offset(sm.FONT_SIZE_OFFSET_MAX)
+            kf = fm.get_font("Comic Sans MS", 20)
+            self.assertEqual(kf.size("hello world"), kf.size("HELLO WORLD"))
+            surf = kf.render("hello", True, (255, 255, 255))
+            bbox = surf.get_bounding_rect()
+            self.assertGreater(bbox.width, 0)
+            self.assertGreater(bbox.height, 0)
+            self.assertLessEqual(kf.size("Game & Sound Settings")[0], 320)
         print("G7_PASS")
 
 
