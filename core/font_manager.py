@@ -6,10 +6,17 @@ queries and font glyph rasterization on every frame.
 Safely sanitizes unsupported unicode glyphs to eliminate missing-character boxes ('tofu').
 """
 
+import io
+import os
 from collections import OrderedDict
 import pygame
 
 _FONT_CACHE = {}
+_FONT_BYTES_CACHE = {}
+_FONT_GEN = 0
+_USER_FONT_FAMILY = None
+_USER_FONT_PATH = None
+_USER_FONT_OFFSET = None
 _ORIG_SYSFONT = None
 _ORIG_FONT = None
 _ORIG_DRAW_RECT = None
@@ -516,11 +523,59 @@ class SafeFont(_ORIG_FONT):
 
 
 def _normalize_name(name):
-    if isinstance(name, list):
+    if isinstance(name, (list, tuple)):
         return tuple(str(x) for x in name)
     elif name is None:
         return ""
     return str(name)
+
+
+def get_font_generation():
+    """Monotonic counter incremented whenever user font settings clear the cache."""
+    return _FONT_GEN
+
+
+def _get_user_font_prefs():
+    global _USER_FONT_FAMILY, _USER_FONT_PATH, _USER_FONT_OFFSET
+    if _USER_FONT_FAMILY is None or _USER_FONT_OFFSET is None:
+        try:
+            from .settings_manager import get_font_family, get_custom_font_path, get_font_size_offset
+            _USER_FONT_FAMILY = get_font_family()
+            _USER_FONT_PATH = get_custom_font_path(_USER_FONT_FAMILY)
+            _USER_FONT_OFFSET = get_font_size_offset()
+        except Exception:
+            _USER_FONT_FAMILY = "Comic Sans MS"
+            _USER_FONT_PATH = None
+            _USER_FONT_OFFSET = 0
+    return _USER_FONT_FAMILY, _USER_FONT_PATH, _USER_FONT_OFFSET
+
+
+def _resolve_sysfont_names(name):
+    pref_family, _, _ = _get_user_font_prefs()
+    if isinstance(name, (list, tuple)):
+        base = [str(x) for x in name if x]
+    elif name:
+        base = [str(name)]
+    else:
+        base = []
+    if pref_family:
+        out = [pref_family] + [n for n in base if n.lower() != pref_family.lower()]
+        for fb in ("Segoe UI", "Arial"):
+            if all(x.lower() != fb.lower() for x in out):
+                out.append(fb)
+        return out
+    return base or ["Comic Sans MS", "Segoe UI", "Arial"]
+
+
+def _resolve_eff_size_and_bold(size, bold):
+    raw_sz = int(size)
+    _, _, offset = _get_user_font_prefs()
+    if raw_sz <= 10:
+        eff_size = max(8, raw_sz)
+    else:
+        eff_size = max(10, raw_sz + offset)
+    eff_bold = bool(bold) or (eff_size >= 11)
+    return eff_size, eff_bold
 
 
 def get_ui_scale(width=None, height=None):
@@ -559,12 +614,23 @@ def get_scaled_font(name="Comic Sans MS", size=16, bold=False, italic=False, wid
 def fit_font(name, text, max_width, start_size, min_size=14, bold=False, italic=False, scaled=True, width=None, height=None):
     """Returns the largest cached font <= start_size that fits text within max_width."""
     clean = sanitize_text(text)
+    _, _, offset = _get_user_font_prefs()
+    eff_min = max(8, int(min_size) - max(0, offset))
     getter = (lambda sz: get_scaled_font(name, sz, bold=bold, italic=italic, width=width, height=height)) if scaled else (lambda sz: get_font(name, sz, bold=bold, italic=italic))
-    for sz in range(int(start_size), int(min_size) - 1, -1):
+    for sz in range(int(start_size), eff_min - 1, -1):
         font = getter(sz)
         if font is not None and font.size(clean)[0] <= max_width:
             return font
-    return getter(min_size)
+    return getter(eff_min)
+
+
+def _load_custom_safefont(font_path, eff_size, eff_bold, italic):
+    raw = _FONT_BYTES_CACHE.get(font_path)
+    if raw is None:
+        with open(font_path, "rb") as fh:
+            raw = fh.read()
+        _FONT_BYTES_CACHE[font_path] = raw
+    return SafeFont(io.BytesIO(raw), eff_size, bold=eff_bold, italic=italic)
 
 
 def get_font(name="Comic Sans MS", size=16, bold=False, italic=False):
@@ -582,28 +648,34 @@ def get_font(name="Comic Sans MS", size=16, bold=False, italic=False):
         except Exception:
             pass
 
-    eff_size = int(size)
-    eff_bold = bool(bold) or (eff_size >= 11)
-    key = (_normalize_name(name), eff_size, eff_bold, bool(italic))
+    is_file_font = isinstance(name, str) and (name.endswith('.ttf') or name.endswith('.otf'))
+    _, custom_path, _ = _get_user_font_prefs()
+    active_custom_path = custom_path if (not is_file_font and custom_path and os.path.isfile(custom_path)) else None
+    eff_names = name if is_file_font else (active_custom_path or _resolve_sysfont_names(name))
+    eff_size, eff_bold = _resolve_eff_size_and_bold(size, bold)
+    key = (_normalize_name(eff_names), eff_size, eff_bold, bool(italic))
     font = _FONT_CACHE.get(key)
     if font is not None:
         return font
 
     # Construct font
     try:
-        if isinstance(name, str) and (name.endswith('.ttf') or name.endswith('.otf')):
+        if is_file_font:
             font = SafeFont(name, eff_size, bold=eff_bold, italic=italic)
-        elif isinstance(name, (list, tuple)):
-            font = _cached_sysfont(list(name), eff_size, bold=eff_bold, italic=italic)
+        elif active_custom_path:
+            font = _load_custom_safefont(active_custom_path, eff_size, eff_bold, italic)
         elif name is not None:
-            font = _cached_sysfont(str(name), eff_size, bold=eff_bold, italic=italic)
+            font = _cached_sysfont(eff_names, eff_size, bold=eff_bold, italic=italic, _pre_resolved=True)
         else:
             font = SafeFont(None, eff_size, bold=eff_bold, italic=italic)
     except Exception:
         try:
-            font = SafeFont(None, eff_size, bold=eff_bold, italic=italic)
+            font = _cached_sysfont(_resolve_sysfont_names(name), eff_size, bold=eff_bold, italic=italic, _pre_resolved=True)
         except Exception:
-            font = None
+            try:
+                font = SafeFont(None, eff_size, bold=eff_bold, italic=italic)
+            except Exception:
+                font = None
 
     if font is not None:
         _FONT_CACHE[key] = font
@@ -612,14 +684,23 @@ def get_font(name="Comic Sans MS", size=16, bold=False, italic=False):
 
 def _cached_sysfont(name, size, bold=False, italic=False, *args, **kwargs):
     """Cached drop-in replacement for pygame.font.SysFont using SafeFont."""
-    eff_size = int(size)
-    eff_bold = bool(bold) or (eff_size >= 11)
-    key = (_normalize_name(name), eff_size, eff_bold, bool(italic))
+    pre_resolved = bool(kwargs.pop("_pre_resolved", False))
+    _, custom_path, _ = _get_user_font_prefs()
+    active_custom_path = custom_path if (not pre_resolved and custom_path and os.path.isfile(custom_path)) else None
+    eff_names = list(name) if pre_resolved else (active_custom_path or _resolve_sysfont_names(name))
+    if pre_resolved:
+        eff_size = int(size)
+        eff_bold = bool(bold) or (eff_size >= 11)
+    else:
+        eff_size, eff_bold = _resolve_eff_size_and_bold(size, bold)
+    key = (_normalize_name(eff_names), eff_size, eff_bold, bool(italic))
     font = _FONT_CACHE.get(key)
     if font is None:
         try:
-            if _ORIG_SYSFONT is not None:
-                font = _ORIG_SYSFONT(name, eff_size, bold=eff_bold, italic=italic, constructor=SafeFont)
+            if active_custom_path:
+                font = _load_custom_safefont(active_custom_path, eff_size, eff_bold, italic)
+            elif _ORIG_SYSFONT is not None:
+                font = _ORIG_SYSFONT(eff_names, eff_size, bold=eff_bold, italic=italic, constructor=SafeFont)
             else:
                 font = SafeFont(None, eff_size, bold=eff_bold, italic=italic)
         except Exception:
@@ -674,7 +755,13 @@ def install_font_cache():
 
 def clear_font_cache():
     """Clears all cached font instances and memoized text caches."""
+    global _FONT_GEN, _USER_FONT_FAMILY, _USER_FONT_PATH, _USER_FONT_OFFSET
+    _FONT_GEN += 1
+    _USER_FONT_FAMILY = None
+    _USER_FONT_PATH = None
+    _USER_FONT_OFFSET = None
     _FONT_CACHE.clear()
+    _FONT_BYTES_CACHE.clear()
     _TEXT_SURF_CACHE.clear()
     _TEXT_SIZE_CACHE.clear()
     _SANITIZE_CACHE.clear()

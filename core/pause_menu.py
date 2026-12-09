@@ -54,7 +54,7 @@ class InGamePauseMenu:
 
         # Controls Guide Sub-modal geometry
         self.guide_w = min(self.width - 40, int(700 * s))
-        self.guide_h = min(self.height - 40, int(480 * s))
+        self.guide_h = min(self.height - 32, int(520 * s))
         self.guide_x = (self.width - self.guide_w) // 2
         self.guide_y = (self.height - self.guide_h) // 2
         gb_w, gb_h = int(260 * s), int(48 * s)
@@ -294,7 +294,10 @@ class InGamePauseMenu:
         from .font_manager import wrap_multiline_text
         h_lh = h_font.get_linesize() + 2
         b_lh = b_font.get_linesize() + 2
-        curr_y = self.guide_y + t_font.get_linesize() + 34
+        view_rect = pygame.Rect(self.guide_x + 20, self.guide_y + t_font.get_linesize() + 30, self.guide_w - 40, max(60, self.guide_back_rect.top - (self.guide_y + t_font.get_linesize() + 38)))
+        prev_clip = self.screen.get_clip()
+        self.screen.set_clip(view_rect)
+        curr_y = view_rect.y
         for name, desc, col in controls_data:
             badge = h_font.render(name, True, col)
             self.screen.blit(badge, (self.guide_x + 30, curr_y))
@@ -306,6 +309,7 @@ class InGamePauseMenu:
                 self.screen.blit(desc_surf, (self.guide_x + 30, curr_y))
                 curr_y += b_lh
             curr_y += 10
+        self.screen.set_clip(prev_clip)
 
         # Back Button
         b_hov = self.guide_back_rect.collidepoint(cursor_pos)

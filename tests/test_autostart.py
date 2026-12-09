@@ -117,12 +117,9 @@ class TestMainMenuSettingsIntegration(unittest.TestCase):
         mm.open_audio_settings()
         self.assertEqual(mm.popup_state, "audio_settings")
 
-        # Calculate exact toggle position
-        box_w, box_h = 620, 500
-        box_x = (mm.w - box_w) // 2
-        box_y = (mm.h - box_h) // 2
-        toggle_x = box_x + box_w - 180 + 20
-        toggle_y = box_y + 222 + 15
+        # Render settings modal so layout rects are populated
+        mm.draw_audio_popup()
+        toggle_x, toggle_y = mm.autostart_toggle_rect.center
 
         with patch("core.autostart_manager.toggle_autostart", return_value=(True, "Toggled!")) as mock_toggle:
             mm.handle_popup_click((toggle_x, toggle_y))

@@ -53,6 +53,20 @@ PORTAL_SIZES = {
 
 
 class StageSelect:
+    def refresh_fonts(self):
+        from core.font_manager import get_font_generation
+        # Modal Fonts (Cached once at startup and on font-setting changes for 60 FPS APU rendering)
+        self.modal_title_font = get_scaled_font("Comic Sans MS", 22, bold=True, width=self.width, height=self.height)
+        self.modal_subtitle_font = get_scaled_font("Comic Sans MS", 14, width=self.width, height=self.height)
+        self.modal_realm_tag_font = get_scaled_font("Comic Sans MS", 12, bold=True, width=self.width, height=self.height)
+        self.modal_card_title_font = get_scaled_font("Comic Sans MS", 18, bold=True, width=self.width, height=self.height)
+        self.modal_card_subtitle_font = get_scaled_font("Comic Sans MS", 12, width=self.width, height=self.height)
+        self.modal_card_info_font = get_scaled_font("Comic Sans MS", 12, width=self.width, height=self.height)
+        self.modal_card_bold_font = get_scaled_font("Comic Sans MS", 13, bold=True, width=self.width, height=self.height)
+        self.modal_btn_font = get_scaled_font("Comic Sans MS", 14, bold=True, width=self.width, height=self.height)
+        self.modal_close_font = get_scaled_font("Comic Sans MS", 16, bold=True, width=self.width, height=self.height)
+        self._font_gen = get_font_generation()
+
     def __init__(self, screen, main_menu):
         self.screen = screen
         self.main_menu = main_menu
@@ -116,16 +130,7 @@ class StageSelect:
         self._summ_modal_close_rect = None
         self._summ_modal_back_rect = None
 
-        # Modal Fonts (Cached once at startup for 60 FPS APU rendering)
-        self.modal_title_font = get_scaled_font("Comic Sans MS", 22, bold=True, width=self.width, height=self.height)
-        self.modal_subtitle_font = get_scaled_font("Comic Sans MS", 14, width=self.width, height=self.height)
-        self.modal_realm_tag_font = get_scaled_font("Comic Sans MS", 12, bold=True, width=self.width, height=self.height)
-        self.modal_card_title_font = get_scaled_font("Comic Sans MS", 18, bold=True, width=self.width, height=self.height)
-        self.modal_card_subtitle_font = get_scaled_font("Comic Sans MS", 12, width=self.width, height=self.height)
-        self.modal_card_info_font = get_scaled_font("Comic Sans MS", 12, width=self.width, height=self.height)
-        self.modal_card_bold_font = get_scaled_font("Comic Sans MS", 13, bold=True, width=self.width, height=self.height)
-        self.modal_btn_font = get_scaled_font("Comic Sans MS", 14, bold=True, width=self.width, height=self.height)
-        self.modal_close_font = get_scaled_font("Comic Sans MS", 16, bold=True, width=self.width, height=self.height)
+        self.refresh_fonts()
 
         # Typewriter Dialogue State
         self.dialogue_char_index = 0.0
@@ -4075,6 +4080,9 @@ class StageSelect:
     # DRAW - Clean Layering Pipeline (No tree overlapping text/dialogues)
     # ============================================================
     def draw(self):
+        from core.font_manager import get_font_generation
+        if getattr(self, "_font_gen", -1) != get_font_generation():
+            self.refresh_fonts()
         # 0. Early return during Portal Loading Screen (eliminates 100% of background map rendering overhead)
         if self.portal_transition_active:
             self.draw_portal_transition()

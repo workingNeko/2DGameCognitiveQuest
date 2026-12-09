@@ -14,6 +14,15 @@ except ImportError:
 
 
 class StudentSelect:
+    def refresh_fonts(self):
+        from core.font_manager import get_font_generation
+        self.title_font = pygame.font.SysFont("Comic Sans MS", 54, bold=True)
+        self.font = pygame.font.SysFont("Comic Sans MS", 28)
+        self.small_font = pygame.font.SysFont("Comic Sans MS", 20)
+        self.filter_font = pygame.font.SysFont("Comic Sans MS", 16, bold=True)
+        self.count_font = pygame.font.SysFont("Comic Sans MS", 16)
+        self._font_gen = get_font_generation()
+
     def __init__(self, screen, main_menu):
         self.screen = screen
         self.main_menu = main_menu
@@ -49,11 +58,7 @@ class StudentSelect:
         # =====================================================
         # FONTS
         # =====================================================
-        self.title_font = pygame.font.SysFont("Comic Sans MS", 54, bold=True)
-        self.font = pygame.font.SysFont("Comic Sans MS", 28)
-        self.small_font = pygame.font.SysFont("Comic Sans MS", 20)
-        self.filter_font = pygame.font.SysFont("Comic Sans MS", 16, bold=True)
-        self.count_font = pygame.font.SysFont("Comic Sans MS", 16)
+        self.refresh_fonts()
 
         # =====================================================
         # COLORS
@@ -1212,6 +1217,9 @@ class StudentSelect:
     # DRAW SCREEN
     # =========================================================
     def draw(self):
+        from core.font_manager import get_font_generation
+        if getattr(self, "_font_gen", -1) != get_font_generation():
+            self.refresh_fonts()
         # BACKGROUND
         if self.bg_image:
             self.screen.blit(self.bg_image, (0, 0))

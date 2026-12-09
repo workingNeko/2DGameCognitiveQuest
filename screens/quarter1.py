@@ -2979,7 +2979,7 @@ class Quarter1:
             is_fist = (getattr(self, 'current_gesture', '') == "FIST") or getattr(self, 'fist_closed', False)
             fist_pct = min(1.0, hold_time / self.CLICK_HOLD_TIME) if is_fist and hold_time > 0 else 0.0
             if is_fist and hold_time >= self.CLICK_HOLD_TIME:
-                self.instruction_modal.hide()
+                self.instruction_modal.handle_fist_hold(is_fist, hold_time, self.CLICK_HOLD_TIME, cursor_pos=self.cursor_pos)
                 self.fist_start_time = 0
                 self.sync_ui_state()
             self.instruction_modal.update(dt, cursor_pos=self.cursor_pos, fist_pct=fist_pct)
@@ -5069,6 +5069,15 @@ class Quarter1:
             if self.pause_menu.pause_btn_rect.collidepoint(event.pos):
                 self.cursor_pos = event.pos
                 self.pause_menu.toggle_pause()
+                return "blocked"
+
+        if getattr(self, 'instruction_modal', None) and self.instruction_modal.is_visible:
+            if event.type == pygame.MOUSEMOTION and (not getattr(self, 'hand_detected', False) or getattr(self, 'current_gesture', 'NO HAND') in ['NO HAND', 'NO HAND (GRACE)']):
+                self.cursor_pos = event.pos
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                self.cursor_pos = event.pos
+            if self.instruction_modal.handle_event(event):
+                self.sync_ui_state()
                 return "blocked"
         if self.state_machine.is_cognitive_puzzle() or getattr(self, 'puzzle_active', False):
             if event.type == pygame.KEYDOWN:

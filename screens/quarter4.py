@@ -2283,7 +2283,7 @@ class Quarter4:
                 elapsed = time.time() - self.fist_start_time
                 fist_pct = min(1.0, elapsed / self.CLICK_HOLD_TIME)
                 if elapsed >= self.CLICK_HOLD_TIME:
-                    self.instruction_modal.hide()
+                    self.instruction_modal.handle_fist_hold(is_fist, elapsed, self.CLICK_HOLD_TIME, cursor_pos=self.cursor_pos)
                     self.fist_start_time = 0
                     if hasattr(self, 'sync_ui_state'):
                         self.sync_ui_state()
@@ -3901,6 +3901,15 @@ class Quarter4:
             if self.pause_menu.pause_btn_rect.collidepoint(event.pos):
                 self.cursor_pos = event.pos
                 self.pause_menu.toggle_pause()
+                return "blocked"
+
+        if getattr(self, 'instruction_modal', None) and self.instruction_modal.is_visible:
+            if event.type == pygame.MOUSEMOTION and (not getattr(self, 'hand_detected', False) or getattr(self, 'current_gesture', 'NO HAND') in ['NO HAND', 'NO HAND (GRACE)']):
+                self.cursor_pos = event.pos
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                self.cursor_pos = event.pos
+            if self.instruction_modal.handle_event(event):
+                self.sync_ui_state()
                 return "blocked"
 
         # Allow LoL camera to process middle mouse drag or Spacebar recentering only in Exploration

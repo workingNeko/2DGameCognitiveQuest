@@ -9,6 +9,23 @@ from core.paths import get_asset_path
 
 
 class LeaderboardScreen:
+    def refresh_fonts(self):
+        from core.font_manager import get_font_generation
+        # Fonts
+        self.title_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Comic Sans MS", "Arial"], 34, bold=True)
+        self.subtitle_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 15)
+        self.spotlight_title_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 13, bold=True)
+        self.spotlight_name_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 18, bold=True)
+        self.spotlight_meta_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 14)
+        self.tab_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 15, bold=True)
+        self.header_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 14, bold=True)
+        self.row_name_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 16, bold=True)
+        self.row_meta_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 14)
+        self.score_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 17, bold=True)
+        self.badge_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 13, bold=True)
+        self.btn_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 15, bold=True)
+        self._font_gen = get_font_generation()
+
     def __init__(self, screen, main_menu):
         self.screen = screen
         self.main_menu = main_menu
@@ -28,19 +45,7 @@ class LeaderboardScreen:
         else:
             self.bg_image = None
 
-        # Fonts
-        self.title_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Comic Sans MS", "Arial"], 34, bold=True)
-        self.subtitle_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 15)
-        self.spotlight_title_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 13, bold=True)
-        self.spotlight_name_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 18, bold=True)
-        self.spotlight_meta_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 14)
-        self.tab_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 15, bold=True)
-        self.header_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 14, bold=True)
-        self.row_name_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 16, bold=True)
-        self.row_meta_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 14)
-        self.score_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 17, bold=True)
-        self.badge_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 13, bold=True)
-        self.btn_font = pygame.font.SysFont(["Segoe UI", "Tahoma", "Calibri", "Arial"], 15, bold=True)
+        self.refresh_fonts()
 
         # Tab Selection: 0 = OVERALL, 1 = T1, 2 = T2, 3 = T3, 4 = REMEDIAL
         self.active_tab = 0
@@ -257,6 +262,9 @@ class LeaderboardScreen:
 
     def draw(self):
         """Render the complete Hall of Fame & Leaderboard screen with live top student highlight."""
+        from core.font_manager import get_font_generation
+        if getattr(self, "_font_gen", -1) != get_font_generation():
+            self.refresh_fonts()
         now = pygame.time.get_ticks()
 
         # 1. Background

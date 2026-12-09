@@ -38,6 +38,48 @@ from core.paths import get_asset_path
 
 class MainMenu:
 
+    def refresh_fonts(self):
+        from core.font_manager import get_font_generation
+        self.title_font = pygame.font.SysFont("Comic Sans MS", 80, bold=True)
+        self.button_font = pygame.font.SysFont("Comic Sans MS", 32, bold=True)
+        self.small_font = pygame.font.SysFont("Comic Sans MS", 22)
+        self.dialogue_font = pygame.font.SysFont("Comic Sans MS", 30, bold=True)
+        self._font_gen = get_font_generation()
+        if hasattr(self, "buttons"):
+            self.setup_buttons()
+
+    def _get_settings_layout(self):
+        box_w = 640
+        box_h = min(self.h - 24, 656)
+        box_x = (self.w - box_w) // 2
+        box_y = (self.h - box_h) // 2
+        return {
+            "box_w": box_w,
+            "box_h": box_h,
+            "box_x": box_x,
+            "box_y": box_y,
+            "dialog_rect": pygame.Rect(box_x, box_y, box_w, box_h),
+            "m_minus": pygame.Rect(box_x + 40, box_y + 76, 42, 30),
+            "m_bar": pygame.Rect(box_x + 92, box_y + 79, 250, 24),
+            "m_plus": pygame.Rect(box_x + 352, box_y + 76, 42, 30),
+            "m_mute": pygame.Rect(box_x + 408, box_y + 76, 192, 30),
+            "s_minus": pygame.Rect(box_x + 40, box_y + 138, 42, 30),
+            "s_bar": pygame.Rect(box_x + 92, box_y + 141, 250, 24),
+            "s_plus": pygame.Rect(box_x + 352, box_y + 138, 42, 30),
+            "s_mute": pygame.Rect(box_x + 408, box_y + 138, 192, 30),
+            "obj_toggle": pygame.Rect(box_x + box_w - 180, box_y + 188, 140, 34),
+            "autostart_toggle": pygame.Rect(box_x + box_w - 180, box_y + 242, 140, 34),
+            "font_prev": pygame.Rect(box_x + box_w - 280, box_y + 296, 36, 34),
+            "font_name": pygame.Rect(box_x + box_w - 240, box_y + 296, 160, 34),
+            "font_next": pygame.Rect(box_x + box_w - 76, box_y + 296, 36, 34),
+            "font_minus": pygame.Rect(box_x + box_w - 280, box_y + 350, 36, 34),
+            "font_size": pygame.Rect(box_x + box_w - 240, box_y + 350, 160, 34),
+            "font_plus": pygame.Rect(box_x + box_w - 76, box_y + 350, 36, 34),
+            "update_check": pygame.Rect(box_x + box_w - 180, box_y + 404, 140, 34),
+            "test_btn": pygame.Rect(box_x + 40, box_y + 580, 240, 44),
+            "done_btn": pygame.Rect(box_x + box_w - 280, box_y + 580, 240, 44),
+        }
+
     def __init__(self, screen, enable_camera=True):
 
         self.screen = screen
@@ -204,10 +246,7 @@ class MainMenu:
         # FONTS
         # ==========================================
 
-        self.title_font = pygame.font.SysFont("Comic Sans MS", 80, bold=True)
-        self.button_font = pygame.font.SysFont("Comic Sans MS", 32, bold=True)
-        self.small_font = pygame.font.SysFont("Comic Sans MS", 22)
-        self.dialogue_font = pygame.font.SysFont("Comic Sans MS", 30, bold=True)
+        self.refresh_fonts()
 
         # ==========================================
         # LOAD IMAGES
@@ -1120,23 +1159,23 @@ class MainMenu:
     def handle_popup_click(self, pos):
         """Handle clicking inside confirmation and settings pop-ups"""
         if self.popup_state == "audio_settings":
-            box_w, box_h = 620, 580
-            box_x = (self.w - box_w) // 2
-            box_y = (self.h - box_h) // 2
-            dialog_rect = pygame.Rect(box_x, box_y, box_w, box_h)
-
-            m_minus_rect = pygame.Rect(box_x + 40, box_y + 90, 42, 34)
-            m_bar_rect = pygame.Rect(box_x + 92, box_y + 95, 240, 24)
-            m_plus_rect = pygame.Rect(box_x + 342, box_y + 90, 42, 34)
-            m_mute_rect = pygame.Rect(box_x + 398, box_y + 90, 180, 34)
-
-            s_minus_rect = pygame.Rect(box_x + 40, box_y + 162, 42, 34)
-            s_bar_rect = pygame.Rect(box_x + 92, box_y + 167, 240, 24)
-            s_plus_rect = pygame.Rect(box_x + 342, box_y + 162, 42, 34)
-            s_mute_rect = pygame.Rect(box_x + 398, box_y + 162, 180, 34)
-
-            obj_toggle_rect = pygame.Rect(box_x + box_w - 180, box_y + 214, 140, 36)
-            autostart_toggle_rect = pygame.Rect(box_x + box_w - 180, box_y + 272, 140, 36)
+            lay = self._get_settings_layout()
+            m_minus_rect = lay["m_minus"]
+            m_bar_rect = lay["m_bar"]
+            m_plus_rect = lay["m_plus"]
+            m_mute_rect = lay["m_mute"]
+            s_minus_rect = lay["s_minus"]
+            s_bar_rect = lay["s_bar"]
+            s_plus_rect = lay["s_plus"]
+            s_mute_rect = lay["s_mute"]
+            obj_toggle_rect = lay["obj_toggle"]
+            autostart_toggle_rect = lay["autostart_toggle"]
+            font_prev_rect = lay["font_prev"]
+            font_name_rect = lay["font_name"]
+            font_next_rect = lay["font_next"]
+            font_minus_rect = lay["font_minus"]
+            font_size_rect = lay["font_size"]
+            font_plus_rect = lay["font_plus"]
 
             if m_minus_rect.collidepoint(pos):
                 self.audio_manager.set_music_volume(self.audio_manager.music_volume - 0.1)
@@ -1181,6 +1220,36 @@ class MainMenu:
                     self.audio_manager.play_sfx("click")
                 self.autostart_status_msg = msg
                 self.autostart_msg_timer = pygame.time.get_ticks() + 3500
+
+            elif font_prev_rect.collidepoint(pos):
+                from core.settings_manager import cycle_font_family
+                cycle_font_family(-1)
+                self.refresh_fonts()
+                if hasattr(self, 'audio_manager'):
+                    self.audio_manager.play_sfx("click")
+            elif font_next_rect.collidepoint(pos) or font_name_rect.collidepoint(pos):
+                from core.settings_manager import cycle_font_family
+                cycle_font_family(1)
+                self.refresh_fonts()
+                if hasattr(self, 'audio_manager'):
+                    self.audio_manager.play_sfx("click")
+
+            elif font_minus_rect.collidepoint(pos):
+                from core.settings_manager import adjust_font_size_offset
+                adjust_font_size_offset(-1)
+                self.refresh_fonts()
+                if hasattr(self, 'audio_manager'):
+                    self.audio_manager.play_sfx("click")
+            elif font_plus_rect.collidepoint(pos) or font_size_rect.collidepoint(pos):
+                from core.settings_manager import adjust_font_size_offset, get_font_size_offset, FONT_SIZE_OFFSET_MAX, FONT_SIZE_OFFSET_MIN, set_font_size_offset
+                if font_plus_rect.collidepoint(pos):
+                    adjust_font_size_offset(1)
+                else:
+                    curr = get_font_size_offset()
+                    set_font_size_offset(FONT_SIZE_OFFSET_MIN if curr >= FONT_SIZE_OFFSET_MAX else curr + 1)
+                self.refresh_fonts()
+                if hasattr(self, 'audio_manager'):
+                    self.audio_manager.play_sfx("click")
 
             # Update Check Button
             elif getattr(self, 'update_check_btn_rect', None) and self.update_check_btn_rect.collidepoint(pos):
@@ -1303,27 +1372,28 @@ class MainMenu:
             self._popup_dim_overlay.set_alpha(180)
         self.screen.blit(self._popup_dim_overlay, (0, 0))
 
-        # 2. Centered dialog box (height 580px for updates & system options)
-        box_w, box_h = 620, 580
-        box_x = (self.w - box_w) // 2
-        box_y = (self.h - box_h) // 2
-        dialog_rect = pygame.Rect(box_x, box_y, box_w, box_h)
+        # 2. Centered dialog box (expanded for font variation & size controls)
+        from core.font_manager import fit_font
+        lay = self._get_settings_layout()
+        box_w, box_h = lay["box_w"], lay["box_h"]
+        box_x, box_y = lay["box_x"], lay["box_y"]
+        dialog_rect = lay["dialog_rect"]
         self.audio_dialog_rect = dialog_rect
 
         pygame.draw.rect(self.screen, (15, 23, 42), dialog_rect, border_radius=14)
         pygame.draw.rect(self.screen, (56, 189, 248), dialog_rect, 3, border_radius=14)
 
-        title_font = pygame.font.SysFont("Comic Sans MS", 22, bold=True)
+        title_font = fit_font("Comic Sans MS", "Game & System Settings", box_w - 60, 22, min_size=15, bold=True, scaled=False)
         label_font = pygame.font.SysFont("Comic Sans MS", 15, bold=True)
         btn_font = pygame.font.SysFont("Comic Sans MS", 14, bold=True)
         small_font = pygame.font.SysFont("Comic Sans MS", 12)
 
         # Title
         title_surf = title_font.render("Game & System Settings", True, (56, 189, 248))
-        self.screen.blit(title_surf, (box_x + (box_w - title_surf.get_width()) // 2, box_y + 14))
+        self.screen.blit(title_surf, (box_x + (box_w - title_surf.get_width()) // 2, box_y + 12))
 
         # Top Divider
-        pygame.draw.line(self.screen, (56, 189, 248), (box_x + 35, box_y + 48), (box_x + box_w - 35, box_y + 48), 2)
+        pygame.draw.line(self.screen, (56, 189, 248), (box_x + 35, box_y + 44), (box_x + box_w - 35, box_y + 44), 2)
 
         # ---------------- Music Volume Row ----------------
         m_vol = self.audio_manager.music_volume
@@ -1331,12 +1401,12 @@ class MainMenu:
         m_pct = int(m_vol * 100)
         m_label_color = (239, 68, 68) if m_muted else (241, 245, 249)
         m_label_text = f"Music Volume: {m_pct}% {'(MUTED)' if m_muted else ''}"
-        self.screen.blit(label_font.render(m_label_text, True, m_label_color), (box_x + 40, box_y + 60))
+        self.screen.blit(label_font.render(m_label_text, True, m_label_color), (box_x + 40, box_y + 52))
 
-        m_minus_rect = pygame.Rect(box_x + 40, box_y + 88, 42, 32)
-        m_bar_rect = pygame.Rect(box_x + 92, box_y + 92, 240, 24)
-        m_plus_rect = pygame.Rect(box_x + 342, box_y + 88, 42, 32)
-        m_mute_rect = pygame.Rect(box_x + 398, box_y + 88, 180, 32)
+        m_minus_rect = lay["m_minus"]
+        m_bar_rect = lay["m_bar"]
+        m_plus_rect = lay["m_plus"]
+        m_mute_rect = lay["m_mute"]
 
         hover_m_minus = m_minus_rect.collidepoint(self.cursor_pos)
         pygame.draw.rect(self.screen, (51, 65, 85) if hover_m_minus else (30, 41, 59), m_minus_rect, border_radius=6)
@@ -1370,12 +1440,12 @@ class MainMenu:
         s_pct = int(s_vol * 100)
         s_label_color = (239, 68, 68) if s_muted else (241, 245, 249)
         s_label_text = f"Sound Effects: {s_pct}% {'(MUTED)' if s_muted else ''}"
-        self.screen.blit(label_font.render(s_label_text, True, s_label_color), (box_x + 40, box_y + 132))
+        self.screen.blit(label_font.render(s_label_text, True, s_label_color), (box_x + 40, box_y + 114))
 
-        s_minus_rect = pygame.Rect(box_x + 40, box_y + 160, 42, 32)
-        s_bar_rect = pygame.Rect(box_x + 92, box_y + 164, 240, 24)
-        s_plus_rect = pygame.Rect(box_x + 342, box_y + 160, 42, 32)
-        s_mute_rect = pygame.Rect(box_x + 398, box_y + 160, 180, 32)
+        s_minus_rect = lay["s_minus"]
+        s_bar_rect = lay["s_bar"]
+        s_plus_rect = lay["s_plus"]
+        s_mute_rect = lay["s_mute"]
 
         hover_s_minus = s_minus_rect.collidepoint(self.cursor_pos)
         pygame.draw.rect(self.screen, (51, 65, 85) if hover_s_minus else (30, 41, 59), s_minus_rect, border_radius=6)
@@ -1404,17 +1474,18 @@ class MainMenu:
         self.screen.blit(txt, (s_mute_rect.centerx - txt.get_width() // 2, s_mute_rect.centery - txt.get_height() // 2))
 
         # Divider 2
-        pygame.draw.line(self.screen, (51, 65, 85), (box_x + 35, box_y + 202), (box_x + box_w - 35, box_y + 202), 1)
+        pygame.draw.line(self.screen, (51, 65, 85), (box_x + 35, box_y + 178), (box_x + box_w - 35, box_y + 178), 1)
 
         # ---------------- Objective Finder Guide Row ----------------
-        from core.settings_manager import is_objective_finder_enabled
+        from core.settings_manager import is_objective_finder_enabled, get_font_family, get_font_size_offset, get_font_size_label
         is_obj_enabled = is_objective_finder_enabled()
+        left_max_w = box_w - 240
 
-        self.screen.blit(label_font.render("Objective Finder Guide", True, (241, 245, 249)), (box_x + 40, box_y + 212))
-        obj_sub_text = "Display visual path trail and directional compass to targets"
-        self.screen.blit(small_font.render(obj_sub_text, True, (148, 163, 184)), (box_x + 40, box_y + 236))
+        self.screen.blit(fit_font("Comic Sans MS", "Objective Finder Guide", left_max_w, 15, min_size=12, bold=True, scaled=False).render("Objective Finder Guide", True, (241, 245, 249)), (box_x + 40, box_y + 186))
+        obj_sub_text = "Display visual path trail and directional compass"
+        self.screen.blit(fit_font("Comic Sans MS", obj_sub_text, left_max_w, 12, min_size=10, scaled=False).render(obj_sub_text, True, (148, 163, 184)), (box_x + 40, box_y + 208))
 
-        obj_toggle_rect = pygame.Rect(box_x + box_w - 180, box_y + 214, 140, 36)
+        obj_toggle_rect = lay["obj_toggle"]
         self.objective_toggle_rect = obj_toggle_rect
         hover_obj = obj_toggle_rect.collidepoint(self.cursor_pos)
 
@@ -1429,11 +1500,11 @@ class MainMenu:
 
         pygame.draw.rect(self.screen, btn_bg, obj_toggle_rect, border_radius=8)
         pygame.draw.rect(self.screen, border_col, obj_toggle_rect, 2, border_radius=8)
-        t_surf = btn_font.render(btn_label, True, (255, 255, 255))
+        t_surf = fit_font("Comic Sans MS", btn_label, obj_toggle_rect.width - 12, 13, min_size=10, bold=True, scaled=False).render(btn_label, True, (255, 255, 255))
         self.screen.blit(t_surf, (obj_toggle_rect.centerx - t_surf.get_width() // 2, obj_toggle_rect.centery - t_surf.get_height() // 2))
 
         # Divider 3
-        pygame.draw.line(self.screen, (51, 65, 85), (box_x + 35, box_y + 260), (box_x + box_w - 35, box_y + 260), 1)
+        pygame.draw.line(self.screen, (51, 65, 85), (box_x + 35, box_y + 232), (box_x + box_w - 35, box_y + 232), 1)
 
         # ---------------- Windows Startup Row ----------------
         if not hasattr(self, '_cached_autostart_supported'):
@@ -1443,11 +1514,12 @@ class MainMenu:
         is_supported = self._cached_autostart_supported
         is_enabled = getattr(self, '_cached_autostart_enabled', False) if is_supported else False
 
-        self.screen.blit(label_font.render("Run on Windows Startup", True, (241, 245, 249)), (box_x + 40, box_y + 270))
-        sub_text = "Launch Cognitive Play automatically on boot" if is_supported else "Supported only on Windows"
-        self.screen.blit(small_font.render(sub_text, True, (148, 163, 184)), (box_x + 40, box_y + 294))
+        self.screen.blit(fit_font("Comic Sans MS", "Run on Windows Startup", left_max_w, 15, min_size=12, bold=True, scaled=False).render("Run on Windows Startup", True, (241, 245, 249)), (box_x + 40, box_y + 240))
+        sub_text = "Launch Cognitive Maze automatically on boot" if is_supported else "Supported only on Windows"
+        self.screen.blit(fit_font("Comic Sans MS", sub_text, left_max_w, 12, min_size=10, scaled=False).render(sub_text, True, (148, 163, 184)), (box_x + 40, box_y + 262))
 
-        autostart_toggle_rect = pygame.Rect(box_x + box_w - 180, box_y + 272, 140, 36)
+        autostart_toggle_rect = lay["autostart_toggle"]
+        self.autostart_toggle_rect = autostart_toggle_rect
         hover_toggle = autostart_toggle_rect.collidepoint(self.cursor_pos)
 
         if not is_supported:
@@ -1465,16 +1537,78 @@ class MainMenu:
 
         pygame.draw.rect(self.screen, btn_bg, autostart_toggle_rect, border_radius=8)
         pygame.draw.rect(self.screen, border_col, autostart_toggle_rect, 2, border_radius=8)
-        t_surf = btn_font.render(btn_label, True, (255, 255, 255))
+        t_surf = fit_font("Comic Sans MS", btn_label, autostart_toggle_rect.width - 12, 13, min_size=10, bold=True, scaled=False).render(btn_label, True, (255, 255, 255))
         self.screen.blit(t_surf, (autostart_toggle_rect.centerx - t_surf.get_width() // 2, autostart_toggle_rect.centery - t_surf.get_height() // 2))
 
         # Divider 4
-        pygame.draw.line(self.screen, (51, 65, 85), (box_x + 35, box_y + 318), (box_x + box_w - 35, box_y + 318), 1)
+        pygame.draw.line(self.screen, (51, 65, 85), (box_x + 35, box_y + 286), (box_x + box_w - 35, box_y + 286), 1)
+
+        # ---------------- Text Font Style Row ----------------
+        font_ctrl_max_w = box_w - 335
+        cur_family = get_font_family()
+        self.screen.blit(fit_font("Comic Sans MS", "Text Font Style", font_ctrl_max_w, 15, min_size=12, bold=True, scaled=False).render("Text Font Style", True, (241, 245, 249)), (box_x + 40, box_y + 294))
+        font_sub = "Choose letter style for easy reading"
+        self.screen.blit(fit_font("Comic Sans MS", font_sub, font_ctrl_max_w, 12, min_size=10, scaled=False).render(font_sub, True, (148, 163, 184)), (box_x + 40, box_y + 316))
+
+        f_prev = lay["font_prev"]
+        f_name = lay["font_name"]
+        f_next = lay["font_next"]
+        self.font_prev_rect = f_prev
+        self.font_name_rect = f_name
+        self.font_next_rect = f_next
+
+        for r_btn, r_lbl in ((f_prev, "<"), (f_next, ">")):
+            hov = r_btn.collidepoint(self.cursor_pos)
+            pygame.draw.rect(self.screen, (51, 65, 85) if hov else (30, 41, 59), r_btn, border_radius=6)
+            pygame.draw.rect(self.screen, (56, 189, 248), r_btn, 2, border_radius=6)
+            s_lbl = btn_font.render(r_lbl, True, (255, 255, 255))
+            self.screen.blit(s_lbl, s_lbl.get_rect(center=r_btn.center))
+
+        hov_fn = f_name.collidepoint(self.cursor_pos)
+        pygame.draw.rect(self.screen, (30, 58, 95) if hov_fn else (30, 41, 59), f_name, border_radius=6)
+        pygame.draw.rect(self.screen, (147, 197, 253) if hov_fn else (71, 85, 105), f_name, 2, border_radius=6)
+        fn_font = fit_font(cur_family, cur_family, f_name.width - 14, 14, min_size=10, bold=True, scaled=False)
+        fn_txt = fn_font.render(cur_family, True, (254, 240, 138))
+        self.screen.blit(fn_txt, fn_txt.get_rect(center=f_name.center))
+
+        # Divider 5
+        pygame.draw.line(self.screen, (51, 65, 85), (box_x + 35, box_y + 340), (box_x + box_w - 35, box_y + 340), 1)
+
+        # ---------------- Text Font Size Row ----------------
+        cur_offset = get_font_size_offset()
+        cur_size_lbl = get_font_size_label(cur_offset)
+        self.screen.blit(fit_font("Comic Sans MS", "Text Font Size", font_ctrl_max_w, 15, min_size=12, bold=True, scaled=False).render("Text Font Size", True, (241, 245, 249)), (box_x + 40, box_y + 348))
+        size_sub = "Adjust text size for menus & guides"
+        self.screen.blit(fit_font("Comic Sans MS", size_sub, font_ctrl_max_w, 12, min_size=10, scaled=False).render(size_sub, True, (148, 163, 184)), (box_x + 40, box_y + 370))
+
+        f_minus = lay["font_minus"]
+        f_size = lay["font_size"]
+        f_plus = lay["font_plus"]
+        self.font_minus_rect = f_minus
+        self.font_size_rect = f_size
+        self.font_plus_rect = f_plus
+
+        for r_btn, r_lbl in ((f_minus, "-"), (f_plus, "+")):
+            hov = r_btn.collidepoint(self.cursor_pos)
+            pygame.draw.rect(self.screen, (51, 65, 85) if hov else (30, 41, 59), r_btn, border_radius=6)
+            pygame.draw.rect(self.screen, (34, 197, 94), r_btn, 2, border_radius=6)
+            s_lbl = btn_font.render(r_lbl, True, (255, 255, 255))
+            self.screen.blit(s_lbl, s_lbl.get_rect(center=r_btn.center))
+
+        hov_fs = f_size.collidepoint(self.cursor_pos)
+        pygame.draw.rect(self.screen, (20, 83, 45) if hov_fs else (30, 41, 59), f_size, border_radius=6)
+        pygame.draw.rect(self.screen, (110, 231, 183) if hov_fs else (71, 85, 105), f_size, 2, border_radius=6)
+        fs_font = fit_font("Comic Sans MS", cur_size_lbl, f_size.width - 14, 13, min_size=10, bold=True, scaled=False)
+        fs_txt = fs_font.render(cur_size_lbl, True, (255, 255, 255))
+        self.screen.blit(fs_txt, fs_txt.get_rect(center=f_size.center))
+
+        # Divider 6
+        pygame.draw.line(self.screen, (51, 65, 85), (box_x + 35, box_y + 394), (box_x + box_w - 35, box_y + 394), 1)
 
         # ---------------- Game Version & Updates Row ----------------
-        self.screen.blit(label_font.render("Game Version & Updates", True, (241, 245, 249)), (box_x + 40, box_y + 328))
+        self.screen.blit(fit_font("Comic Sans MS", "Game Version & Updates", left_max_w, 15, min_size=12, bold=True, scaled=False).render("Game Version & Updates", True, (241, 245, 249)), (box_x + 40, box_y + 402))
         ver_sub_text = f"Installed: v{APP_VERSION}"
-        self.screen.blit(small_font.render(ver_sub_text, True, (148, 163, 184)), (box_x + 40, box_y + 352))
+        self.screen.blit(fit_font("Comic Sans MS", ver_sub_text, left_max_w, 12, min_size=10, scaled=False).render(ver_sub_text, True, (148, 163, 184)), (box_x + 40, box_y + 424))
 
         # Reset frame interactive update button rects
         self.update_check_btn_rect = None
@@ -1485,7 +1619,7 @@ class MainMenu:
         self.update_retry_btn_rect = None
 
         # Check for Updates Button
-        update_btn_rect = pygame.Rect(box_x + box_w - 180, box_y + 330, 140, 36)
+        update_btn_rect = lay["update_check"]
         self.update_check_btn_rect = update_btn_rect
         hover_update = update_btn_rect.collidepoint(self.cursor_pos)
         is_chk = self.update_manager.is_checking()
@@ -1502,7 +1636,7 @@ class MainMenu:
 
         pygame.draw.rect(self.screen, u_bg, update_btn_rect, border_radius=8)
         pygame.draw.rect(self.screen, u_border, update_btn_rect, 2, border_radius=8)
-        u_surf = btn_font.render(u_label, True, (255, 255, 255))
+        u_surf = fit_font("Comic Sans MS", u_label, update_btn_rect.width - 12, 13, min_size=10, bold=True, scaled=False).render(u_label, True, (255, 255, 255))
         self.screen.blit(u_surf, (update_btn_rect.centerx - u_surf.get_width() // 2, update_btn_rect.centery - u_surf.get_height() // 2))
 
         # Update Status & Action Handling
@@ -1510,28 +1644,28 @@ class MainMenu:
         if st == UpdateState.IDLE:
             st_text = "Click to verify if a newer game version is available online."
             st_col = (148, 163, 184)
-            self.screen.blit(small_font.render(st_text, True, st_col), (box_x + 40, box_y + 378))
+            self.screen.blit(fit_font("Comic Sans MS", st_text, box_w - 80, 12, min_size=10, scaled=False).render(st_text, True, st_col), (box_x + 40, box_y + 452))
 
         elif st == UpdateState.CHECKING:
             dots = "." * ((pygame.time.get_ticks() // 350) % 4)
             st_text = f"Connecting to update server{dots}"
             st_col = (250, 204, 21)
-            self.screen.blit(small_font.render(st_text, True, st_col), (box_x + 40, box_y + 378))
+            self.screen.blit(small_font.render(st_text, True, st_col), (box_x + 40, box_y + 452))
 
         elif st == UpdateState.UP_TO_DATE:
             st_text = f"✓ You are running the latest version (v{APP_VERSION})!"
             st_col = (34, 197, 94)
-            self.screen.blit(small_font.render(st_text, True, st_col), (box_x + 40, box_y + 378))
+            self.screen.blit(small_font.render(st_text, True, st_col), (box_x + 40, box_y + 452))
 
         elif st == UpdateState.UPDATE_AVAILABLE:
             ver_clean = self.update_manager.get_clean_latest_version() or "New"
             st_text = f"★ New Version Available: v{ver_clean}!"
-            self.screen.blit(label_font.render(st_text, True, (250, 204, 21)), (box_x + 40, box_y + 372))
+            self.screen.blit(label_font.render(st_text, True, (250, 204, 21)), (box_x + 40, box_y + 448))
             sub_text = "One-click automatic update inside the app:"
-            self.screen.blit(small_font.render(sub_text, True, (148, 163, 184)), (box_x + 40, box_y + 394))
+            self.screen.blit(small_font.render(sub_text, True, (148, 163, 184)), (box_x + 40, box_y + 470))
 
             # Single In-App Auto-Update Button (no manual browser redirect)
-            inapp_rect = pygame.Rect(box_x + box_w - 235, box_y + 371, 195, 36)
+            inapp_rect = pygame.Rect(box_x + box_w - 235, box_y + 447, 195, 36)
             self.update_download_btn_rect = inapp_rect
             hover_inapp = inapp_rect.collidepoint(self.cursor_pos)
             inapp_bg = (16, 185, 129) if hover_inapp else (5, 150, 105)
@@ -1546,10 +1680,10 @@ class MainMenu:
                 st_text = f"Updating in-app: {stats['pct']}% ({stats['mb_done']:.1f} / {stats['mb_total']:.1f} MB) • {stats['speed_str']}"
             else:
                 st_text = f"Updating in-app: {stats['mb_done']:.1f} MB • {stats['speed_str']}"
-            self.screen.blit(small_font.render(st_text, True, (56, 189, 248)), (box_x + 40, box_y + 370))
+            self.screen.blit(small_font.render(st_text, True, (56, 189, 248)), (box_x + 40, box_y + 446))
 
             # Progress Bar
-            bar_rect = pygame.Rect(box_x + 40, box_y + 392, box_w - 170, 16)
+            bar_rect = pygame.Rect(box_x + 40, box_y + 468, box_w - 170, 16)
             pygame.draw.rect(self.screen, (30, 41, 59), bar_rect, border_radius=8)
             fill_w = max(4, int(bar_rect.width * stats['progress'])) if stats['progress'] > 0 else 0
             if fill_w > 0:
@@ -1557,7 +1691,7 @@ class MainMenu:
             pygame.draw.rect(self.screen, (56, 189, 248), bar_rect, 2, border_radius=8)
 
             # Cancel Button
-            cancel_rect = pygame.Rect(box_x + box_w - 115, box_y + 384, 75, 28)
+            cancel_rect = pygame.Rect(box_x + box_w - 115, box_y + 460, 75, 28)
             self.update_cancel_btn_rect = cancel_rect
             hover_cancel = cancel_rect.collidepoint(self.cursor_pos)
             c_bg = (185, 28, 28) if hover_cancel else (127, 29, 29)
@@ -1569,11 +1703,11 @@ class MainMenu:
         elif st == UpdateState.READY_TO_INSTALL:
             ver_clean = self.update_manager.get_clean_latest_version() or "New"
             st_text = f"✓ Update v{ver_clean} ready to install!"
-            self.screen.blit(label_font.render(st_text, True, (34, 197, 94)), (box_x + 40, box_y + 370))
+            self.screen.blit(label_font.render(st_text, True, (34, 197, 94)), (box_x + 40, box_y + 446))
             sub_text = "Installs silently in-place and restarts automatically:"
-            self.screen.blit(small_font.render(sub_text, True, (148, 163, 184)), (box_x + 40, box_y + 394))
+            self.screen.blit(small_font.render(sub_text, True, (148, 163, 184)), (box_x + 40, box_y + 470))
 
-            install_rect = pygame.Rect(box_x + box_w - 240, box_y + 370, 200, 38)
+            install_rect = pygame.Rect(box_x + box_w - 240, box_y + 446, 200, 38)
             self.update_install_btn_rect = install_rect
             hover_install = install_rect.collidepoint(self.cursor_pos)
             inst_bg = (16, 185, 129) if hover_install else (5, 150, 105)
@@ -1585,12 +1719,12 @@ class MainMenu:
         elif st == UpdateState.ERROR:
             err_reason = self.update_manager.download_error or self.update_manager.error_message or "Offline"
             st_text = f"Update error: {err_reason}"
-            self.screen.blit(small_font.render(st_text, True, (244, 63, 94)), (box_x + 40, box_y + 370))
+            self.screen.blit(small_font.render(st_text, True, (244, 63, 94)), (box_x + 40, box_y + 446))
             sub_text = "Check your internet connection and retry in-app:"
-            self.screen.blit(small_font.render(sub_text, True, (148, 163, 184)), (box_x + 40, box_y + 394))
+            self.screen.blit(small_font.render(sub_text, True, (148, 163, 184)), (box_x + 40, box_y + 470))
 
             # Retry Button (in-app only)
-            retry_rect = pygame.Rect(box_x + box_w - 195, box_y + 372, 155, 34)
+            retry_rect = pygame.Rect(box_x + box_w - 195, box_y + 448, 155, 34)
             self.update_retry_btn_rect = retry_rect
             hover_retry = retry_rect.collidepoint(self.cursor_pos)
             ret_bg = (14, 116, 144) if hover_retry else (8, 145, 178)
@@ -1602,15 +1736,18 @@ class MainMenu:
         # Bottom hint / hotkey info
         now = pygame.time.get_ticks()
         if hasattr(self, 'autostart_status_msg') and getattr(self, 'autostart_msg_timer', 0) > now:
-            fb_surf = small_font.render(self.autostart_status_msg, True, (250, 204, 21))
-            self.screen.blit(fb_surf, (box_x + (box_w - fb_surf.get_width()) // 2, box_y + 448))
+            fb_font = fit_font("Comic Sans MS", self.autostart_status_msg, box_w - 60, 12, min_size=10, scaled=False)
+            fb_surf = fb_font.render(self.autostart_status_msg, True, (250, 204, 21))
+            self.screen.blit(fb_surf, (box_x + (box_w - fb_surf.get_width()) // 2, box_y + 528))
         else:
-            hint_surf = small_font.render("Hotkey: [M] Mute  |  [ [ ] / [ ] ] Volume  |  [F] Fullscreen  |  [F12 / PrtScn] Screenshot", True, (148, 163, 184))
-            self.screen.blit(hint_surf, (box_x + (box_w - hint_surf.get_width()) // 2, box_y + 448))
+            hint_str = "Hotkey: [M] Mute  |  [ [ ] / [ ] ] Volume  |  [F] Fullscreen  |  [F12 / PrtScn] Screenshot"
+            hint_font = fit_font("Comic Sans MS", hint_str, box_w - 60, 12, min_size=9, scaled=False)
+            hint_surf = hint_font.render(hint_str, True, (148, 163, 184))
+            self.screen.blit(hint_surf, (box_x + (box_w - hint_surf.get_width()) // 2, box_y + 528))
 
         # ---------------- Bottom Action Buttons ----------------
-        test_rect = pygame.Rect(box_x + 40, box_y + 495, 240, 46)
-        done_rect = pygame.Rect(box_x + box_w - 280, box_y + 495, 240, 46)
+        test_rect = lay["test_btn"]
+        done_rect = lay["done_btn"]
         self.audio_test_rect = test_rect
         self.audio_done_rect = done_rect
 
@@ -2971,6 +3108,9 @@ class MainMenu:
             self.footer_update_rect = None
 
     def draw(self):
+        from core.font_manager import get_font_generation
+        if getattr(self, "_font_gen", -1) != get_font_generation():
+            self.refresh_fonts()
         if self.current_screen == "menu":
             # BACKGROUND
             if self.bg_image:

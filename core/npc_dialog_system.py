@@ -124,6 +124,15 @@ class InstructionModal:
         self.scroll_y = 0
         self.max_scroll = 0
         self.fist_hold_pct = 0.0
+        self._dragging_scrollbar = False
+        self._drag_start_y = 0
+        self._drag_start_scroll = 0
+        self._card_rect = pygame.Rect(self.box_x, self.box_y, self.box_w, self.box_h)
+        self._viewport_rect = None
+        self._scroll_track_rect = None
+        self._scroll_thumb_rect = None
+        self._scroll_up_rect = None
+        self._scroll_down_rect = None
 
     @property
     def title(self):
@@ -159,7 +168,13 @@ class InstructionModal:
         self.theme_key = self.data.get("theme", kwargs.get("theme", "forest"))
         self.active = True
         self.scroll_y = 0
+        self.max_scroll = 0
+        self._dragging_scrollbar = False
         self.shown_count += 1
+        try:
+            self._compute_scroll_layout()
+        except Exception:
+            pass
         if self.audio_manager:
             try:
                 self.audio_manager.play_sfx("portal_transition")
@@ -169,6 +184,7 @@ class InstructionModal:
     def hide(self):
         if self.active:
             self.active = False
+            self._dragging_scrollbar = False
             if self.audio_manager:
                 try:
                     self.audio_manager.play_sfx("click")
@@ -194,9 +210,138 @@ class InstructionModal:
     def get_button_rect(self):
         return pygame.Rect(self.btn_x, self.btn_y, self.btn_w, self.btn_h)
 
+    def _scroll_by(self, delta):
+        self._compute_scroll_layout()
+        self.scroll_y = max(0, min(self.max_scroll, self.scroll_y + int(delta)))
+
+    def _compute_scroll_layout(self):
+        if not self.data:
+            self.max_scroll = 0
+            return None
+        s_ui = getattr(self, "_ui_scale", get_ui_scale(self.width, self.height))
+        title_text = sanitize_text(self.data.get("title", "QUEST OBJECTIVES"))
+        sub_text = sanitize_text(self.data.get("subtitle", ""))
+        title_font = fit_font("Comic Sans MS", title_text, self.box_w - 56, 25, min_size=15, bold=True, width=self.width, height=self.height)
+        sub_font = fit_font("Comic Sans MS", sub_text or " ", self.box_w - 56, 17, min_size=12, italic=True, width=self.width, height=self.height)
+        hdr_h = max(int(76 * s_ui), title_font.get_linesize() + sub_font.get_linesize() + 18)
+        hdr_rect = pygame.Rect(self.box_x + 14, self.box_y + 14, self.box_w - 28, hdr_h)
+
+        content_top = hdr_rect.bottom + 14
+        content_bottom = self.btn_y - 10
+        viewport_h = max(60, content_bottom - content_top)
+        viewport_w = self.box_w - 44
+        viewport_rect = pygame.Rect(self.box_x + 22, content_top, viewport_w, viewport_h)
+        self._card_rect = pygame.Rect(self.box_x, self.box_y, self.box_w, self.box_h)
+        self._viewport_rect = viewport_rect
+
+        sec_title_font = get_scaled_font("Comic Sans MS", 20, bold=True, width=self.width, height=self.height)
+        sec_sub_font = get_scaled_font("Comic Sans MS", 16, italic=True, width=self.width, height=self.height)
+        bullet_font = get_scaled_font("Comic Sans MS", 17, bold=True, width=self.width, height=self.height)
+        step_title_font = get_scaled_font("Comic Sans MS", 18, bold=True, width=self.width, height=self.height)
+        tip_font = get_scaled_font("Comic Sans MS", 15, italic=True, width=self.width, height=self.height)
+
+        sec_hdr_lh = sec_title_font.get_linesize() + 10
+        bullet_lh = bullet_font.get_linesize() + 3
+        step_lh = step_title_font.get_linesize() + 3
+        tip_lh = tip_font.get_linesize() + 3
+        tip_text = "Tip: Walk near any NPC station and hold a CLOSED FIST for 0.9s (or Click) to open your math trial!"
+
+        def _measure(card_w):
+            inner_w = max(120, card_w - 32)
+            cy = 0
+            objectives_list = self.data.get("objectives", [])
+            if objectives_list:
+                cy += sec_hdr_lh
+                for obj in objectives_list:
+                    cy += len(wrap_text(f"- {obj}", bullet_font, inner_w)) * bullet_lh + 4
+                cy += 20
+            steps_list = self.data.get("steps", [])
+            if steps_list:
+                cy += sec_hdr_lh
+                for step in steps_list:
+                    st_title = step.get("title", "")
+                    if st_title:
+                        cy += len(wrap_text(st_title, step_title_font, inner_w)) * step_lh + 2
+                    for bullet in step.get("bullets", []):
+                        cy += len(wrap_text(f"  - {bullet}", bullet_font, inner_w)) * bullet_lh + 2
+                    cy += 6
+                cy += 20
+            tip_lines = wrap_text(tip_text, tip_font, inner_w)
+            cy += len(tip_lines) * tip_lh + 20
+            return cy, tip_lines
+
+        calc_y, tip_lines = _measure(viewport_w)
+        content_card_w = viewport_w
+        if calc_y > viewport_h:
+            content_card_w = viewport_w - 38
+            calc_y, tip_lines = _measure(content_card_w)
+
+        self.max_scroll = max(0, calc_y - viewport_h)
+        self.scroll_y = max(0, min(self.max_scroll, self.scroll_y))
+
+        if self.max_scroll > 0:
+            ctrl_x = viewport_rect.right - 28
+            self._scroll_up_rect = pygame.Rect(ctrl_x, content_top, 28, 28)
+            self._scroll_down_rect = pygame.Rect(ctrl_x, content_bottom - 28, 28, 28)
+            track_y = self._scroll_up_rect.bottom + 6
+            track_h = max(24, self._scroll_down_rect.top - 6 - track_y)
+            self._scroll_track_rect = pygame.Rect(ctrl_x + 8, track_y, 12, track_h)
+            thumb_h = max(24, int(track_h * (viewport_h / max(1, calc_y))))
+            thumb_y = track_y + int((self.scroll_y / max(1, self.max_scroll)) * max(0, track_h - thumb_h))
+            self._scroll_thumb_rect = pygame.Rect(ctrl_x + 6, thumb_y, 16, thumb_h)
+        else:
+            self._scroll_up_rect = None
+            self._scroll_down_rect = None
+            self._scroll_track_rect = None
+            self._scroll_thumb_rect = None
+
+        return {
+            "title_font": title_font,
+            "sub_font": sub_font,
+            "hdr_rect": hdr_rect,
+            "content_top": content_top,
+            "content_bottom": content_bottom,
+            "viewport_h": viewport_h,
+            "viewport_w": viewport_w,
+            "viewport_rect": viewport_rect,
+            "content_card_w": content_card_w,
+            "inner_w": max(120, content_card_w - 32),
+            "sec_title_font": sec_title_font,
+            "sec_sub_font": sec_sub_font,
+            "bullet_font": bullet_font,
+            "step_title_font": step_title_font,
+            "tip_font": tip_font,
+            "sec_hdr_lh": sec_hdr_lh,
+            "bullet_lh": bullet_lh,
+            "step_lh": step_lh,
+            "tip_lh": tip_lh,
+            "tip_lines": tip_lines,
+        }
+
     def handle_click(self, cursor_pos):
         if not self.active:
             return False
+        if cursor_pos is not None and isinstance(cursor_pos, (tuple, list)) and len(cursor_pos) >= 2:
+            if self._scroll_up_rect and self._scroll_up_rect.collidepoint(cursor_pos):
+                self._scroll_by(-72)
+                return True
+            if self._scroll_down_rect and self._scroll_down_rect.collidepoint(cursor_pos):
+                self._scroll_by(72)
+                return True
+            if self._scroll_thumb_rect and self._scroll_thumb_rect.collidepoint(cursor_pos):
+                self._dragging_scrollbar = True
+                self._drag_start_y = cursor_pos[1]
+                self._drag_start_scroll = self.scroll_y
+                return True
+            if self._scroll_track_rect and self._scroll_track_rect.collidepoint(cursor_pos):
+                thumb = self._scroll_thumb_rect
+                step = -140 if (thumb is None or cursor_pos[1] < thumb.centery) else 140
+                self._scroll_by(step)
+                return True
+            if self.get_button_rect().collidepoint(cursor_pos) or (self._card_rect and not self._card_rect.collidepoint(cursor_pos)):
+                self.hide()
+                return True
+            return True
         self.hide()
         return True
 
@@ -204,33 +349,62 @@ class InstructionModal:
         if not self.active:
             return False
         if event.type == pygame.MOUSEWHEEL:
-            self.scroll_y = max(0, min(self.max_scroll, self.scroll_y - event.y * 32))
+            self._scroll_by(-event.y * 40)
             return True
         elif event.type == pygame.KEYDOWN:
             if event.key in (pygame.K_SPACE, pygame.K_RETURN, pygame.K_ESCAPE):
                 self.hide()
                 return True
-            elif event.key == pygame.K_UP:
-                self.scroll_y = max(0, self.scroll_y - 32)
+            elif event.key in (pygame.K_UP, pygame.K_w):
+                self._scroll_by(-40)
                 return True
-            elif event.key == pygame.K_DOWN:
-                self.scroll_y = min(self.max_scroll, self.scroll_y + 32)
+            elif event.key in (pygame.K_DOWN, pygame.K_s):
+                self._scroll_by(40)
+                return True
+            elif event.key == pygame.K_PAGEUP:
+                self._scroll_by(-160)
+                return True
+            elif event.key == pygame.K_PAGEDOWN:
+                self._scroll_by(160)
+                return True
+            elif event.key == pygame.K_HOME:
+                self._scroll_by(-999999)
+                return True
+            elif event.key == pygame.K_END:
+                self._scroll_by(999999)
                 return True
         elif event.type == pygame.MOUSEBUTTONDOWN:
             if event.button == 4:  # Scroll wheel up
-                self.scroll_y = max(0, self.scroll_y - 32)
+                self._scroll_by(-40)
                 return True
             elif event.button == 5:  # Scroll wheel down
-                self.scroll_y = min(self.max_scroll, self.scroll_y + 32)
+                self._scroll_by(40)
                 return True
             elif event.button == 1:
                 return self.handle_click(event.pos)
+        elif event.type == pygame.MOUSEBUTTONUP:
+            if getattr(event, "button", 1) == 1 and self._dragging_scrollbar:
+                self._dragging_scrollbar = False
+                return True
+        elif event.type == pygame.MOUSEMOTION:
+            if self._dragging_scrollbar and self._scroll_track_rect and self._scroll_thumb_rect and self.max_scroll > 0:
+                travel = max(1, self._scroll_track_rect.height - self._scroll_thumb_rect.height)
+                dy = event.pos[1] - self._drag_start_y
+                self.scroll_y = max(0, min(self.max_scroll, self._drag_start_scroll + int((dy / travel) * self.max_scroll)))
+                return True
         return False
 
-    def handle_fist_hold(self, is_fist, hold_time, click_hold_time):
+    def handle_fist_hold(self, is_fist, hold_time, click_hold_time, cursor_pos=None):
         if not self.active:
             return False
         if is_fist and hold_time >= click_hold_time:
+            if cursor_pos is not None:
+                if self._scroll_up_rect and self._scroll_up_rect.collidepoint(cursor_pos):
+                    self._scroll_by(-72)
+                    return "scrolled"
+                if self._scroll_down_rect and self._scroll_down_rect.collidepoint(cursor_pos):
+                    self._scroll_by(72)
+                    return "scrolled"
             self.hide()
             return True
         return False
@@ -275,12 +449,18 @@ class InstructionModal:
         # Inner hairline
         pygame.draw.rect(self.screen, theme["glow"], card_rect.inflate(-6, -6), 1, border_radius=12)
 
-        s_ui = getattr(self, "_ui_scale", get_ui_scale(self.width, self.height))
-        # Header banner box
-        title_font = get_scaled_font("Comic Sans MS", 25, bold=True, width=self.width, height=self.height)
-        sub_font = get_scaled_font("Comic Sans MS", 17, italic=True, width=self.width, height=self.height)
-        hdr_h = max(int(76 * s_ui), title_font.get_linesize() + sub_font.get_linesize() + 18)
-        hdr_rect = pygame.Rect(self.box_x + 14, self.box_y + 14, self.box_w - 28, hdr_h)
+        layout = self._compute_scroll_layout()
+        if layout is None:
+            return
+
+        title_font = layout["title_font"]
+        sub_font = layout["sub_font"]
+        hdr_rect = layout["hdr_rect"]
+        content_top = layout["content_top"]
+        viewport_rect = layout["viewport_rect"]
+        content_card_w = layout["content_card_w"]
+        inner_w = layout["inner_w"]
+
         pygame.draw.rect(self.screen, theme["header_bg"], hdr_rect, border_radius=12)
         pygame.draw.rect(self.screen, theme["border"], hdr_rect, 2, border_radius=12)
 
@@ -292,59 +472,20 @@ class InstructionModal:
         s_rect = sub_surf.get_rect(center=(hdr_rect.centerx, hdr_rect.bottom - sub_font.get_linesize() // 2 - 8))
         self.screen.blit(sub_surf, s_rect)
 
-        # Content Viewport Area
-        content_top = hdr_rect.bottom + 14
-        content_bottom = self.btn_y - 10
-        viewport_h = content_bottom - content_top
-        viewport_w = self.box_w - 44
-        viewport_rect = pygame.Rect(self.box_x + 22, content_top, viewport_w, viewport_h)
+        sec_title_font = layout["sec_title_font"]
+        sec_sub_font = layout["sec_sub_font"]
+        bullet_font = layout["bullet_font"]
+        step_title_font = layout["step_title_font"]
+        tip_font = layout["tip_font"]
 
-        # Typography for content cards (Enlarged for Grade 2 Accessibility)
-        sec_title_font = get_scaled_font("Comic Sans MS", 20, bold=True, width=self.width, height=self.height)
-        sec_sub_font = get_scaled_font("Comic Sans MS", 16, italic=True, width=self.width, height=self.height)
-        bullet_font = get_scaled_font("Comic Sans MS", 17, bold=True, width=self.width, height=self.height)
-        step_title_font = get_scaled_font("Comic Sans MS", 18, bold=True, width=self.width, height=self.height)
-        tip_font = get_scaled_font("Comic Sans MS", 15, italic=True, width=self.width, height=self.height)
+        sec_hdr_lh = layout["sec_hdr_lh"]
+        bullet_lh = layout["bullet_lh"]
+        step_lh = layout["step_lh"]
+        tip_lh = layout["tip_lh"]
 
-        sec_hdr_lh = sec_title_font.get_linesize() + 10
-        bullet_lh = bullet_font.get_linesize() + 3
-        step_lh = step_title_font.get_linesize() + 3
-        tip_lh = tip_font.get_linesize() + 3
-
-        # Measure content height to calculate max_scroll
-        content_card_w = viewport_w - (14 if self.max_scroll > 0 else 0)
-        inner_w = content_card_w - 32
-
-        calc_y = 0
         objectives_list = self.data.get("objectives", [])
-        if objectives_list:
-            calc_y += sec_hdr_lh
-            for obj in objectives_list:
-                lines = wrap_text(f"- {obj}", bullet_font, inner_w)
-                calc_y += len(lines) * bullet_lh + 4
-            calc_y += 20  # Spacing after card
-
         steps_list = self.data.get("steps", [])
-        if steps_list:
-            calc_y += sec_hdr_lh
-            for step in steps_list:
-                st_title = step.get("title", "")
-                if st_title:
-                    lines = wrap_text(st_title, step_title_font, inner_w)
-                    calc_y += len(lines) * step_lh + 2
-                for bullet in step.get("bullets", []):
-                    lines = wrap_text(f"  - {bullet}", bullet_font, inner_w)
-                    calc_y += len(lines) * bullet_lh + 2
-                calc_y += 6
-            calc_y += 20
-
-        # Tip box height
-        tip_text = "Tip: Walk near any NPC station and hold a CLOSED FIST for 0.9s (or Click) to open your math trial!"
-        tip_lines = wrap_text(tip_text, tip_font, inner_w)
-        calc_y += len(tip_lines) * tip_lh + 20
-
-        self.max_scroll = max(0, calc_y - viewport_h)
-        self.scroll_y = max(0, min(self.max_scroll, self.scroll_y))
+        tip_lines = layout["tip_lines"]
 
         # Render content with viewport clipping
         prev_clip = self.screen.get_clip()
@@ -448,19 +589,43 @@ class InstructionModal:
         self.screen.set_clip(prev_clip)
 
         # ----------------------------------------------------
-        # Scrollbar (if content overflows viewport)
+        # Scrollbar & Scroll Up / Down Buttons (if content overflows viewport)
         # ----------------------------------------------------
-        if self.max_scroll > 0:
-            track_x = self.box_x + self.box_w - 18
-            track_y = content_top
-            track_h = viewport_h
-            track_rect = pygame.Rect(track_x, track_y, 6, track_h)
-            pygame.draw.rect(self.screen, (30, 41, 59), track_rect, border_radius=3)
+        if self.max_scroll > 0 and self._scroll_track_rect and self._scroll_thumb_rect:
+            up_r = self._scroll_up_rect
+            dn_r = self._scroll_down_rect
+            can_up = self.scroll_y > 0
+            can_dn = self.scroll_y < self.max_scroll
+            up_hov = up_r.collidepoint(cursor_pos)
+            dn_hov = dn_r.collidepoint(cursor_pos)
 
-            thumb_h = max(24, int(track_h * (viewport_h / (calc_y + 1))))
-            thumb_y = track_y + int((self.scroll_y / self.max_scroll) * (track_h - thumb_h))
-            thumb_rect = pygame.Rect(track_x, thumb_y, 6, thumb_h)
-            pygame.draw.rect(self.screen, theme["glow"], thumb_rect, border_radius=3)
+            # Up button
+            up_bg = (51, 65, 85) if (up_hov and can_up) else ((30, 41, 59) if can_up else (15, 23, 42))
+            up_col = (255, 255, 255) if up_hov else (theme["glow"] if can_up else (71, 85, 105))
+            pygame.draw.rect(self.screen, up_bg, up_r, border_radius=6)
+            pygame.draw.rect(self.screen, up_col, up_r, 2 if up_hov else 1, border_radius=6)
+            pygame.draw.polygon(self.screen, up_col, [
+                (up_r.centerx, up_r.top + 8),
+                (up_r.left + 7, up_r.bottom - 8),
+                (up_r.right - 7, up_r.bottom - 8),
+            ])
+
+            # Track & Thumb
+            pygame.draw.rect(self.screen, (30, 41, 59), self._scroll_track_rect, border_radius=6)
+            thumb_hov = self._scroll_thumb_rect.collidepoint(cursor_pos) or self._dragging_scrollbar
+            thumb_col = (255, 255, 255) if thumb_hov else theme["glow"]
+            pygame.draw.rect(self.screen, thumb_col, self._scroll_thumb_rect, border_radius=6)
+
+            # Down button
+            dn_bg = (51, 65, 85) if (dn_hov and can_dn) else ((30, 41, 59) if can_dn else (15, 23, 42))
+            dn_col = (255, 255, 255) if dn_hov else (theme["glow"] if can_dn else (71, 85, 105))
+            pygame.draw.rect(self.screen, dn_bg, dn_r, border_radius=6)
+            pygame.draw.rect(self.screen, dn_col, dn_r, 2 if dn_hov else 1, border_radius=6)
+            pygame.draw.polygon(self.screen, dn_col, [
+                (dn_r.left + 7, dn_r.top + 8),
+                (dn_r.right - 7, dn_r.top + 8),
+                (dn_r.centerx, dn_r.bottom - 8),
+            ])
 
         # ----------------------------------------------------
         # CTA Button at bottom
