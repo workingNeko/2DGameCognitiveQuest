@@ -4,6 +4,13 @@ All notable **Changes & Improvements** and **Bug Fixes** for each version of **C
 
 ---
 
+## [v2.6.1] — 2026-12-09
+### Bug Fixes
+- **Uppercase-Only & Wide Custom Font Support (`Kids Magazine.ttf`)**: Updated `SafeFont` in `core/font_manager.py` to detect custom fonts whose lowercase glyph outlines are empty (`minx==maxx==0, miny==maxy==0`) while uppercase glyphs exist, automatically normalizing text to uppercase across both `.render()` and `.size()`. Also normalizes wide cartoon/display custom font scaling against baseline UI widths and disables synthetic SDL bold smear so labels stay sharp and never overflow containers.
+- **Camera Gesture Guide Scrolling (Quarters 1–4)**: Added closed-fist grab-and-drag scrolling across `InstructionModal` viewport and scrollbar, enlarged Scroll Up/Down buttons (`38×38 × ui_scale`) with direct fist-hold progress indicators, fixed double-fire / premature modal dismissal during gesture scrolling, and guarded active Guide modals from top-right cloud badge click fallthrough.
+
+---
+
 ## [v2.6.0] — 2026-12-09
 ### Changes & Improvements
 - **Settings Font Family & Size Customization**: Added interactive **Text Font Style** (`Comic Sans MS`, `Segoe UI`, `Arial`, `Verdana`, `Tahoma`, `Georgia`) and **Text Font Size** (`Smaller -2`, `Small -1`, `Normal`, `Large +1`, `Larger +2`, `Max +3`) controls in the Main Menu Settings modal, persisted to `db/saves/audio_settings.json` with instant font-cache invalidation (`_FONT_GEN`) and live refresh across menus and in-game UI without text overlap.

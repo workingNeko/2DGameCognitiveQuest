@@ -1,7 +1,7 @@
 {
-  "version": "2.6.0",
-  "name": "Cognitive Maze v2.6.0 - Settings Font Customization, Dynamic Custom Fonts & Scrollable Guide Release",
-  "notes": "Version 2.6.0: Adds Text Font Style selector (Comic Sans MS, Segoe UI, Arial, Verdana, Tahoma, Georgia) and Text Font Size adjustment (-2pt to +3pt) in Settings with persistent preferences and live UI refresh without text overlap; adds dynamic discovery and safe non-locking loading of custom .ttf/.otf fonts dropped into assets/fonts/; fixes Quarter 1-4 Guide scrolling (scroll up and down via mouse wheel, keyboard keys, Scroll Up/Down buttons, scrollbar track click, thumb drag, and fist-hold) plus Pause Controls Guide clipping.",
-  "download_url": "https://github.com/workingNeko/2DGameCognitiveQuest/releases/tag/v2.6.0",
+  "version": "2.6.1",
+  "name": "Cognitive Maze v2.6.1 - Custom Font & Camera Gesture Scroll Hotfix",
+  "notes": "Version 2.6.1: Fixes lowercase glyph rendering and container fit on uppercase-only wide custom fonts (such as Kids Magazine.ttf); adds camera closed-fist grab-and-drag scrolling, enlarged Up/Down scroll controls with fist-hold progress bars, and double-fire/dismiss guards for the in-game Guide across Quarters 1-4.",
+  "download_url": "https://github.com/workingNeko/2DGameCognitiveQuest/releases/tag/v2.6.1",
   "date": "2026-12-09"
 }
