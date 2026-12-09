@@ -4,6 +4,18 @@ All notable **Changes & Improvements** and **Bug Fixes** for each version of **C
 
 ---
 
+## [v2.6.0] — 2026-12-09
+### Changes & Improvements
+- **Settings Font Family & Size Customization**: Added interactive **Text Font Style** (`Comic Sans MS`, `Segoe UI`, `Arial`, `Verdana`, `Tahoma`, `Georgia`) and **Text Font Size** (`Smaller -2`, `Small -1`, `Normal`, `Large +1`, `Larger +2`, `Max +3`) controls in the Main Menu Settings modal, persisted to `db/saves/audio_settings.json` with instant font-cache invalidation (`_FONT_GEN`) and live refresh across menus and in-game UI without text overlap.
+- **Dynamic Custom Font Support (`assets/fonts/`)**: Automatically discovers `.ttf` and `.otf` font files dropped into `assets/fonts/` (and `<exe_dir>/assets/fonts/` in frozen builds), exposes them alongside built-in presets in Settings, and loads them from memory (`io.BytesIO`) without OS file-handle locking while preserving explicit asset fonts like `Pixelfont.otf`.
+
+### Bug Fixes
+- **Scrollable In-Game Guide (Quarters 1–4)**: Fixed `InstructionModal` event routing in `Quarter1`–`Quarter4` so players can scroll both **up** and **down** cleanly via mouse wheel, keyboard (`Up`/`Down`/`W`/`S`/`PageUp`/`PageDown`/`Home`/`End`), clickable Scroll Up/Down buttons, scrollbar track click, thumb dragging, and hand-gesture fist-hold—without accidentally dismissing the Guide card.
+- **Pause Controls Guide Bounds**: Expanded `InGamePauseMenu.draw_controls_guide()` modal height dynamically and clipped scrollable instructions above the Back button to eliminate bottom text overflow.
+- **Settings Layout & Test Stability**: Added dynamic Settings popup layout helpers (`_get_settings_layout()`, `autostart_toggle_rect`) and updated `tests/test_autostart.py` to click live layout coordinates cleanly.
+
+---
+
 ## [v2.5.6] — 2026-12-03
 ### Changes & Improvements
 - **Grade 2 Readability & Bold Typography**: Increased baseline font legibility for Grade 2 students (`grade2_font_size()`, `fit_font()`, and default bold weight for `>= 11pt` text in `core/font_manager.py`) across quizzes, dialogues, instructions, HUDs, cards, and settings while preserving crisp `< 11pt` badge digits.
